@@ -1,5 +1,5 @@
 /* 멀티 큐 타이머 - 오프라인 PWA 서비스 워커 (cache-first) */
-const CACHE = "multi-cue-timer-v1";
+const CACHE = "multi-cue-timer-v2";
 const ASSETS = [
   "./",
   "./index.html",

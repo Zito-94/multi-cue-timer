@@ -434,6 +434,47 @@
     padding: 0;
   }
   .swatch.picked { border-color: var(--text); transform: scale(1.1); }
+  .board-edit {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .board-edit input[type="text"] { flex: 1; min-width: 0; }
+
+  .empty-hint {
+    grid-column: 1 / -1;
+    border: 1.5px dashed var(--border);
+    border-radius: 16px;
+    background: var(--surface);
+    padding: 38px 18px;
+    text-align: center;
+    color: var(--text-dim);
+  }
+  .empty-icon { font-size: 30px; line-height: 1; margin-bottom: 10px; }
+  .empty-title { margin: 0 0 6px; font-size: 15px; font-weight: 800; color: var(--text); }
+  .empty-desc { margin: 0; font-size: 12.5px; line-height: 1.55; }
+
+  .sub-tile.flash { animation: tileflash 0.6s ease-out 2; }
+
+  .share-toast {
+    position: fixed;
+    left: 50%;
+    top: max(10px, env(safe-area-inset-top));
+    transform: translateX(-50%);
+    z-index: 60;
+    max-width: min(92vw, 440px);
+    background: var(--text);
+    color: var(--bg);
+    font-size: 12.5px;
+    font-weight: 700;
+    line-height: 1.4;
+    padding: 9px 15px;
+    border-radius: 999px;
+    text-align: center;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+    pointer-events: none;
+  }
+
   .hidden { display: none !important; }
 </style>
 </head>
@@ -445,18 +486,26 @@
       <span class="brand-title">멀티 큐 타이머</span>
     </div>
     <div class="top-actions">
-      <button id="soundBtn" class="chip-btn on" type="button">🔔 알림음</button>
+      <button id="alertBtn" class="chip-btn on" type="button">🔊 소리</button>
       <button id="editBtn" class="chip-btn" type="button">✏️ 편집</button>
     </div>
   </div>
 
   <div id="boardStrip" class="board-strip"></div>
 
+  <div id="boardEditBar" class="board-edit hidden">
+    <input id="boardNameInput" type="text" placeholder="보드 이름" aria-label="보드 이름" />
+    <button id="boardNameSaveBtn" class="mini-btn" type="button">이름 저장</button>
+  </div>
+
   <div class="add-bar">
     <button id="addGroupBtn" class="chip-btn" type="button">+ 전체·하위 그룹 추가</button>
     <button id="addSingleBtn" class="chip-btn" type="button">+ 단독 타일 추가</button>
     <button id="stopBoardBtn" class="chip-btn" type="button">■ 보드 전체 정지</button>
+    <button id="shareBoardBtn" class="chip-btn" type="button">📤 보드 공유</button>
   </div>
+
+  <div id="shareToast" class="share-toast hidden" role="status" aria-live="polite"></div>
 
   <div id="tileGrid" class="tile-grid"></div>
 </div>
@@ -475,49 +524,7 @@
   const COLOR_KEYS = Object.keys(COLORS);
 
   const DEFAULT_BOARDS = [
-    {
-      id: "b_rehearsal",
-      name: "🎤 리허설",
-      tiles: [
-        {
-          id: "g_main",
-          kind: "group",
-          name: "전체 리허설 (누르면 하위 같이 시작)",
-          color: "amber",
-          groupMode: "seq",
-          durationMs: 30 * 60 * 1000,
-          subs: [
-            { id: "q1", name: "오프닝 · 암전", durationMs: 3 * 60 * 1000 },
-            { id: "q2", name: "사운드 체크", durationMs: 10 * 60 * 1000 },
-            { id: "q3", name: "본 곡 런스루", durationMs: 12 * 60 * 1000 },
-            { id: "q4", name: "전환 · 정리", durationMs: 5 * 60 * 1000 }
-          ]
-        },
-        { id: "t_mic", kind: "single", name: "마이크 배터리", color: "blue", durationMs: 15 * 60 * 1000 },
-        { id: "t_break", kind: "single", name: "쉬는 시간", color: "emerald", durationMs: 10 * 60 * 1000 }
-      ]
-    },
-    {
-      id: "b_setup",
-      name: "🔧 현장 셋업",
-      tiles: [
-        {
-          id: "g_setup",
-          kind: "group",
-          name: "동시 셋업 그룹 (전체 누르면 동시 시작)",
-          color: "emerald",
-          groupMode: "par",
-          durationMs: 45 * 60 * 1000,
-          subs: [
-            { id: "s1", name: "조명 패치 · 포커싱", durationMs: 25 * 60 * 1000 },
-            { id: "s2", name: "음향 라인체크", durationMs: 20 * 60 * 1000 },
-            { id: "s3", name: "백스테이지 동선", durationMs: 15 * 60 * 1000 }
-          ]
-        },
-        { id: "t_truck", kind: "single", name: "화물 하역 도크", color: "rose", durationMs: 20 * 60 * 1000 },
-        { id: "t_safety", kind: "single", name: "안전 점검", color: "violet", durationMs: 10 * 60 * 1000 }
-      ]
-    }
+    { id: "b_1", name: "보드 1", tiles: [] }
   ];
 
   function lsGet(k, fb) {
@@ -532,7 +539,16 @@
 
   let boardIds = lsGet("board_ids", null);
   let activeBoardId = lsGet("active_board", null);
-  let soundOn = lsGet("sound_on", true);
+  const ALERT_MODES = [
+    { id: "sound", label: "🔊 소리" },
+    { id: "vibrate", label: "📳 진동" },
+    { id: "both", label: "🔔 소리+진동" },
+    { id: "mute", label: "🔕 무음" }
+  ];
+  let alertMode = lsGet("alert_mode", null);
+  if (!ALERT_MODES.some(m => m.id === alertMode)) {
+    alertMode = lsGet("sound_on", true) ? "sound" : "mute";
+  }
   let editMode = false;
   let confirmDelTileId = null;
   let confirmDelSubKey = null;
@@ -540,6 +556,19 @@
   if (!Array.isArray(boardIds) || boardIds.length === 0) {
     boardIds = DEFAULT_BOARDS.map(b => b.id);
     activeBoardId = boardIds[0];
+  } else {
+    // 없어진 기본 예시 보드는 탭에서 빠지고, 사용자가 만든 보드는 그대로 남는다
+    const alive = boardIds.filter(id => loadBoard(id));
+    if (alive.length === 0) {
+      boardIds = DEFAULT_BOARDS.map(b => b.id);
+      activeBoardId = boardIds[0];
+    } else {
+      if (alive.length !== boardIds.length) {
+        boardIds = alive;
+        lsSet("board_ids", boardIds);
+      }
+      if (boardIds.indexOf(activeBoardId) === -1) activeBoardId = boardIds[0];
+    }
   }
 
   function loadBoard(id) {
@@ -552,7 +581,7 @@
 
   function defaultTileRt(tile) {
     if (tile.kind === "single") {
-      return { remainingMs: tile.durationMs, running: false, endAt: null };
+      return { remainingMs: tile.durationMs, running: false, endAt: null, alerted: false };
     }
     const subSum = tile.subs.reduce((a, s) => a + s.durationMs, 0);
     return {
@@ -562,7 +591,9 @@
       seqIndex: 0,
       seqRemainingMs: tile.subs[0] ? tile.subs[0].durationMs : 0,
       seqEndAt: null,
-      parSubs: Object.fromEntries(tile.subs.map(s => [s.id, { remainingMs: s.durationMs, running: false, endAt: null }]))
+      seqAlerted: false,
+      masterAlerted: false,
+      parSubs: Object.fromEntries(tile.subs.map(s => [s.id, { remainingMs: s.durationMs, running: false, endAt: null, alerted: false }]))
     };
   }
 
@@ -572,8 +603,13 @@
     if (tile.kind === "group") {
       if (!rt.parSubs) rt.parSubs = {};
       for (const s of tile.subs) {
-        if (!rt.parSubs[s.id]) rt.parSubs[s.id] = { remainingMs: s.durationMs, running: false, endAt: null };
+        if (!rt.parSubs[s.id]) rt.parSubs[s.id] = { remainingMs: s.durationMs, running: false, endAt: null, alerted: false };
+        if (typeof rt.parSubs[s.id].alerted !== "boolean") rt.parSubs[s.id].alerted = false;
       }
+      if (typeof rt.seqAlerted !== "boolean") rt.seqAlerted = false;
+      if (typeof rt.masterAlerted !== "boolean") rt.masterAlerted = false;
+    } else if (typeof rt.alerted !== "boolean") {
+      rt.alerted = false;
     }
     return rt;
   }
@@ -593,8 +629,25 @@
   }
   reloadRts();
 
-  function beep(freq = 880, dur = 0.14) {
-    if (!soundOn) return;
+  // 알림: 소리(Web Audio)와 진동을 모드에 맞춰 함께 처리한다
+  const flashUntil = {};
+  function markFlash(key) { flashUntil[key] = Date.now() + 1400; }
+  function triggerFlash(el, key) {
+    markFlash(key);
+    if (!el) return;
+    el.classList.remove("flash");
+    void el.offsetWidth;
+    el.classList.add("flash");
+    setTimeout(() => el.classList.remove("flash"), 1300);
+  }
+  function applyFlash(el, key) {
+    if (flashUntil[key] && flashUntil[key] > Date.now()) {
+      el.classList.add("flash");
+      setTimeout(() => el.classList.remove("flash"), Math.max(0, flashUntil[key] - Date.now()));
+    }
+  }
+
+  function beepNow(freq, dur) {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     try {
@@ -610,6 +663,15 @@
       osc.start();
       osc.stop(ctx.currentTime + dur);
     } catch {}
+  }
+
+  function notifyAlert(kind = "start", freq = 880, dur = 0.14) {
+    const wantSound = alertMode === "sound" || alertMode === "both";
+    const wantVibrate = alertMode === "vibrate" || alertMode === "both";
+    if (wantSound) beepNow(freq, dur);
+    if (wantVibrate && navigator.vibrate) {
+      try { navigator.vibrate(kind === "end" ? [220, 100, 220] : 50); } catch {}
+    }
   }
 
   function fmt(ms) {
@@ -634,9 +696,15 @@
         rt.seqRemainingMs = tile.subs[next].durationMs - over;
         rt.seqEndAt = now + rt.seqRemainingMs;
         changed = true;
-        beep(988, 0.16);
+        notifyAlert("start", 988, 0.16);
       } else {
         rt.seqRemainingMs = rt.seqEndAt - now;
+        if (!rt.seqAlerted) {
+          rt.seqAlerted = true;
+          changed = true;
+          notifyAlert("end", 1320, 0.45);
+          markFlash(tile.id);
+        }
         break;
       }
     }
@@ -644,13 +712,18 @@
   }
 
   const liveDot = document.getElementById("liveDot");
-  const soundBtn = document.getElementById("soundBtn");
+  const alertBtn = document.getElementById("alertBtn");
+  const boardEditBar = document.getElementById("boardEditBar");
+  const boardNameInput = document.getElementById("boardNameInput");
+  const boardNameSaveBtn = document.getElementById("boardNameSaveBtn");
   const editBtn = document.getElementById("editBtn");
   const boardStrip = document.getElementById("boardStrip");
   const tileGrid = document.getElementById("tileGrid");
   const addGroupBtn = document.getElementById("addGroupBtn");
   const addSingleBtn = document.getElementById("addSingleBtn");
   const stopBoardBtn = document.getElementById("stopBoardBtn");
+  const shareBoardBtn = document.getElementById("shareBoardBtn");
+  const shareToast = document.getElementById("shareToast");
 
   function renderBoards() {
     boardStrip.innerHTML = "";
@@ -709,6 +782,23 @@
   function renderTiles() {
     const now = Date.now();
     tileGrid.innerHTML = "";
+
+    if (board.tiles.length === 0) {
+      const hint = document.createElement("div");
+      hint.className = "empty-hint";
+      const icon = document.createElement("div");
+      icon.className = "empty-icon";
+      icon.textContent = "⏱️";
+      const title = document.createElement("p");
+      title.className = "empty-title";
+      title.textContent = "아직 타이머가 없어요";
+      const desc = document.createElement("p");
+      desc.className = "empty-desc";
+      desc.textContent = "위 버튼으로 전체·하위 그룹이나 단독 타이머를 추가해 보세요";
+      hint.append(icon, title, desc);
+      tileGrid.appendChild(hint);
+      return;
+    }
 
     for (const tile of board.tiles) {
       const rt = rts[tile.id];
@@ -884,6 +974,7 @@
           if (editMode) {
             subEl.appendChild(buildSubEditor(tile, s));
           }
+          applyFlash(subEl, tile.id + ":" + s.id);
           subGrid.appendChild(subEl);
         });
         el.appendChild(subGrid);
@@ -893,6 +984,7 @@
         }
       }
 
+      applyFlash(el, tile.id);
       tileGrid.appendChild(el);
     }
   }
@@ -1069,7 +1161,8 @@
     } else {
       rt.running = true;
       rt.endAt = now + rt.remainingMs;
-      beep(660, 0.08);
+      if (rt.remainingMs > 0) rt.alerted = false;
+      notifyAlert("start", 660, 0.08);
     }
     saveTileRt(id, rt);
     renderTiles();
@@ -1114,18 +1207,21 @@
     } else {
       rt.masterRunning = true;
       rt.masterEndAt = now + rt.masterRemainingMs;
+      rt.masterAlerted = false;
       if (tile.groupMode === "seq" && tile.subs.length > 0) {
         rt.seqEndAt = now + rt.seqRemainingMs;
+        rt.seqAlerted = false;
       } else if (tile.groupMode === "par") {
         for (const s of tile.subs) {
           const st = rt.parSubs[s.id];
           if (st) {
             st.running = true;
             st.endAt = now + st.remainingMs;
+            if (st.remainingMs > 0) st.alerted = false;
           }
         }
       }
-      beep(660, 0.09);
+      notifyAlert("start", 660, 0.09);
     }
     saveTileRt(id, rt);
     renderTiles();
@@ -1143,7 +1239,8 @@
     rt.masterRemainingMs = rest;
     rt.seqEndAt = rt.masterRunning ? now + dur : null;
     rt.masterEndAt = rt.masterRunning ? now + rest : null;
-    beep(988, 0.12);
+    rt.seqAlerted = false;
+    notifyAlert("start", 988, 0.12);
     saveTileRt(id, rt);
     renderTiles();
   }
@@ -1175,7 +1272,8 @@
     } else {
       st.running = true;
       st.endAt = now + st.remainingMs;
-      beep(740, 0.08);
+      if (st.remainingMs > 0) st.alerted = false;
+      notifyAlert("start", 740, 0.08);
     }
     saveTileRt(groupId, rt);
     renderTiles();
@@ -1243,21 +1341,31 @@
     renderTiles();
   };
 
-  soundBtn.onclick = () => {
-    soundOn = !soundOn;
-    lsSet("sound_on", soundOn);
-    if (soundOn) beep(880, 0.08);
-    soundBtn.textContent = soundOn ? "🔔 알림음" : "🔕 무음";
-    soundBtn.classList.toggle("on", soundOn);
+  alertBtn.onclick = () => {
+    const idx = ALERT_MODES.findIndex(m => m.id === alertMode);
+    alertMode = ALERT_MODES[(idx + 1) % ALERT_MODES.length].id;
+    lsSet("alert_mode", alertMode);
+    syncChrome();
+    notifyAlert("start", 880, 0.08);
   };
+
+  boardNameSaveBtn.onclick = () => {
+    const nm = boardNameInput.value.trim();
+    if (!nm) { boardNameInput.value = board.name; return; }
+    board.name = nm;
+    saveBoard(board);
+    syncChrome();
+    renderBoards();
+  };
+  boardNameInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); boardNameSaveBtn.click(); }
+  });
 
   editBtn.onclick = () => {
     editMode = !editMode;
-    editBtn.classList.toggle("on", editMode);
-    editBtn.textContent = editMode ? "✓ 완료" : "✏️ 편집";
     confirmDelTileId = null;
     confirmDelSubKey = null;
-    renderTiles();
+    renderAll();
   };
 
   function tick() {
@@ -1273,14 +1381,21 @@
       if (tile.kind === "single") {
         if (rt.running) anyLive = true;
         const rem = (rt.running && rt.endAt !== null) ? (rt.endAt - now) : rt.remainingMs;
+        if (rt.running && rt.endAt !== null && now >= rt.endAt && !rt.alerted) {
+          rt.alerted = true;
+          saveTileRt(tile.id, rt);
+          notifyAlert("end", 1320, 0.45);
+          triggerFlash(el, tile.id);
+        }
         const dig = el.querySelector(".tile-digits");
         const fill = el.querySelector(".tile-bar > div");
         if (dig) dig.textContent = fmt(rem);
         if (fill && tile.durationMs > 0) fill.style.width = Math.max(0, Math.min(100, (rem / tile.durationMs) * 100)) + "%";
         el.classList.toggle("over", rem < 0);
       } else {
+        let rtDirty = false;
         if (advanceGroupSeq(tile, rt, now)) {
-          saveTileRt(tile.id, rt);
+          rtDirty = true;
           needRebuild = true;
         }
         if (rt.masterRunning || Object.values(rt.parSubs).some(x => x.running)) anyLive = true;
@@ -1293,6 +1408,7 @@
         el.classList.toggle("over", rem < 0);
 
         const subEls = el.querySelectorAll(".sub-tile");
+        let subEnded = false;
         tile.subs.forEach((s, idx) => {
           const se = subEls[idx];
           if (!se) return;
@@ -1302,13 +1418,32 @@
             else if (idx === rt.seqIndex) sRem = (rt.masterRunning && rt.seqEndAt !== null) ? (rt.seqEndAt - now) : rt.seqRemainingMs;
           } else {
             const st = rt.parSubs[s.id];
-            if (st) sRem = (st.running && st.endAt !== null) ? (st.endAt - now) : st.remainingMs;
+            if (st) {
+              sRem = (st.running && st.endAt !== null) ? (st.endAt - now) : st.remainingMs;
+              if (st.running && st.endAt !== null && now >= st.endAt && !st.alerted) {
+                st.alerted = true;
+                rtDirty = true;
+                subEnded = true;
+                notifyAlert("end", 1320, 0.38);
+                triggerFlash(se, tile.id + ":" + s.id);
+              }
+            }
           }
           const sd = se.querySelector(".sub-digits");
           const sf = se.querySelector(".tile-bar > div");
           if (sd) { sd.textContent = fmt(sRem); sd.classList.toggle("over", sRem < 0); }
           if (sf && s.durationMs > 0) sf.style.width = Math.max(0, Math.min(100, (sRem / s.durationMs) * 100)) + "%";
         });
+
+        if (tile.groupMode === "par" && rt.masterRunning && rt.masterEndAt !== null && now >= rt.masterEndAt && !rt.masterAlerted) {
+          rt.masterAlerted = true;
+          rtDirty = true;
+          if (!subEnded) {
+            notifyAlert("end", 1320, 0.45);
+            triggerFlash(el, tile.id);
+          }
+        }
+        if (rtDirty) saveTileRt(tile.id, rt);
       }
     }
 
@@ -1316,16 +1451,191 @@
     if (needRebuild) renderTiles();
   }
 
-  function renderAll() {
-    soundBtn.textContent = soundOn ? "🔔 알림음" : "🔕 무음";
-    soundBtn.classList.toggle("on", soundOn);
+  // ---------- 보드 공유 ----------
+  const SHARE_FALLBACK_BASE = "https://zito-94.github.io/multi-cue-timer/";
+  let toastTimer = null;
+
+  function showToast(msg, ms) {
+    shareToast.textContent = msg;
+    shareToast.classList.remove("hidden");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      shareToast.classList.add("hidden");
+      toastTimer = null;
+    }, ms || 3000);
+  }
+
+  function b64urlEncode(str) {
+    const bytes = new TextEncoder().encode(str);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function b64urlDecode(str) {
+    let t = str.replace(/-/g, "+").replace(/_/g, "/");
+    while (t.length % 4) t += "=";
+    const bin = atob(t);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+
+  function sharePayload() {
+    const tiles = board.tiles.map(t => t.kind === "group"
+      ? {
+          kind: "group",
+          name: t.name,
+          color: t.color,
+          groupMode: t.groupMode,
+          durationMs: t.durationMs,
+          subs: t.subs.map(s => ({ name: s.name, durationMs: s.durationMs }))
+        }
+      : { kind: t.kind, name: t.name, color: t.color, durationMs: t.durationMs });
+    return { v: 1, name: board.name, tiles };
+  }
+
+  function buildShareUrl() {
+    const enc = b64urlEncode(JSON.stringify(sharePayload()));
+    const base = (location.protocol === "http:" || location.protocol === "https:")
+      ? location.origin + location.pathname
+      : SHARE_FALLBACK_BASE;
+    return base + "#b=" + enc;
+  }
+
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {}
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.top = "-1000px";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return !!ok;
+    } catch { return false; }
+  }
+
+  function clampDur(v, fb) {
+    const n = Number(v);
+    if (!isFinite(n)) return fb;
+    return Math.max(1000, Math.min(n, 24 * 3600 * 1000));
+  }
+
+  // 공유 링크에서 온 값은 밖에서 들어온 데이터이므로 모양을 검사하고 필요한 것만 남긴다
+  function cleanSharedTiles(raw) {
+    if (!Array.isArray(raw)) return null;
+    const out = [];
+    raw.slice(0, 40).forEach((t) => {
+      if (!t || typeof t !== "object") return;
+      const kind = t.kind === "group" ? "group" : "single";
+      const name = (typeof t.name === "string" ? t.name.trim().slice(0, 60) : "") || (kind === "group" ? "공유 그룹" : "공유 타이머");
+      const color = COLOR_KEYS.indexOf(t.color) !== -1 ? t.color : (kind === "group" ? "amber" : "blue");
+      const durationMs = clampDur(t.durationMs, 5 * 60 * 1000);
+      if (kind === "single") {
+        out.push({ id: "x", kind: "single", name, color, durationMs });
+        return;
+      }
+      const subs = (Array.isArray(t.subs) ? t.subs.slice(0, 30) : [])
+        .filter(s => s && typeof s === "object")
+        .map((s, i) => ({
+          id: "x" + i,
+          name: (typeof s.name === "string" ? s.name.trim().slice(0, 60) : "") || `하위 ${i + 1}`,
+          durationMs: clampDur(s.durationMs, 5 * 60 * 1000)
+        }));
+      out.push({
+        id: "x",
+        kind: "group",
+        name,
+        color,
+        groupMode: t.groupMode === "par" ? "par" : "seq",
+        durationMs,
+        subs
+      });
+    });
+    return out;
+  }
+
+  function reidTiles(tiles, suffix) {
+    return tiles.map((t, i) => {
+      const out = Object.assign({}, t, { id: (t.kind === "group" ? "g_" : "t_") + suffix + "_" + i });
+      if (t.kind === "group") {
+        out.subs = t.subs.map((s, j) => Object.assign({}, s, { id: "s_" + suffix + "_" + i + "_" + j }));
+      }
+      return out;
+    });
+  }
+
+  function handleShareHash() {
+    const hash = location.hash || "";
+    if (hash.indexOf("#b=") !== 0) return;
+    let obj = null;
+    try { obj = JSON.parse(b64urlDecode(hash.slice(3))); } catch { obj = null; }
+    const rawName = obj && typeof obj.name === "string" ? obj.name : null;
+    const tiles = obj ? cleanSharedTiles(obj.tiles) : null;
+    const clearHash = () => {
+      try { history.replaceState(null, "", location.pathname + location.search); } catch {}
+    };
+    if (rawName === null || tiles === null) {
+      clearHash();
+      showToast("공유 링크를 읽지 못했어요", 2600);
+      return;
+    }
+    const name = rawName.trim().slice(0, 60) || "공유된 보드";
+    const stamp = Date.now().toString(36);
+    const id = "b_" + stamp;
+    const nb = { id, name, tiles: reidTiles(tiles, stamp) };
+    boardIds.push(id);
+    lsSet("board_ids", boardIds);
+    saveBoard(nb);
+    activeBoardId = id;
+    lsSet("active_board", id);
+    board = nb;
+    reloadRts();
+    clearHash();
+    renderAll();
+    showToast("공유된 보드 '" + nb.name + "'을 불러왔습니다", 3000);
+  }
+
+  shareBoardBtn.onclick = async () => {
+    const url = buildShareUrl();
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: board.name, url });
+        return;
+      } catch {}
+    }
+    const ok = await copyText(url);
+    showToast(ok ? "공유 링크 복사됨!" : "공유 링크를 복사하지 못했어요", ok ? 1800 : 2600);
+  };
+
+  function syncChrome() {
+    const mode = ALERT_MODES.find(m => m.id === alertMode) || ALERT_MODES[0];
+    alertBtn.textContent = mode.label;
+    alertBtn.classList.toggle("on", alertMode !== "mute");
     editBtn.classList.toggle("on", editMode);
     editBtn.textContent = editMode ? "✓ 완료" : "✏️ 편집";
+    boardEditBar.classList.toggle("hidden", !editMode);
+    if (document.activeElement !== boardNameInput) boardNameInput.value = board.name;
+  }
+
+  function renderAll() {
+    syncChrome();
     renderBoards();
     renderTiles();
   }
 
   renderAll();
+  handleShareHash();
   setInterval(tick, 200);
 })();
 </script>
