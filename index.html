@@ -456,6 +456,9 @@
 
   .sub-tile.flash { animation: tileflash 0.6s ease-out 2; }
 
+  .tile-mode { background: transparent; color: var(--text-dim); }
+  .sub-mode { font-size: 10px; font-weight: 800; color: var(--text-dim); flex-shrink: 0; }
+
   .share-toast {
     position: fixed;
     left: 50%;
@@ -623,41 +626,91 @@
   }
   function saveBoard(b) { lsSet("board_" + b.id, b); }
 
+  function defaultSubRt(s) {
+    return { remainingMs: s.durationMs, running: false, endAt: null, elapsedMs: 0, startAt: null, alerted: false };
+  }
+
   function defaultTileRt(tile) {
     if (tile.kind === "single") {
-      return { remainingMs: tile.durationMs, running: false, endAt: null, alerted: false };
+      return { remainingMs: tile.durationMs, running: false, endAt: null, elapsedMs: 0, startAt: null, alerted: false };
     }
     const subSum = tile.subs.reduce((a, s) => a + s.durationMs, 0);
     return {
       masterRemainingMs: tile.groupMode === "seq" ? subSum : tile.durationMs,
       masterRunning: false,
       masterEndAt: null,
+      masterElapsedMs: 0,
+      masterStartAt: null,
       seqIndex: 0,
       seqRemainingMs: tile.subs[0] ? tile.subs[0].durationMs : 0,
       seqEndAt: null,
+      seqElapsedMs: 0,
+      seqStartAt: null,
       seqAlerted: false,
       masterAlerted: false,
-      parSubs: Object.fromEntries(tile.subs.map(s => [s.id, { remainingMs: s.durationMs, running: false, endAt: null, alerted: false }]))
+      parSubs: Object.fromEntries(tile.subs.map(s => [s.id, defaultSubRt(s)]))
     };
   }
 
   function loadTileRt(tile) {
     const rt = lsGet("rt_" + tile.id, null);
     if (!rt) return defaultTileRt(tile);
+    const fix = (o) => {
+      if (typeof o.elapsedMs !== "number") o.elapsedMs = 0;
+      if (o.startAt === undefined) o.startAt = null;
+      if (typeof o.alerted !== "boolean") o.alerted = false;
+      return o;
+    };
     if (tile.kind === "group") {
       if (!rt.parSubs) rt.parSubs = {};
       for (const s of tile.subs) {
-        if (!rt.parSubs[s.id]) rt.parSubs[s.id] = { remainingMs: s.durationMs, running: false, endAt: null, alerted: false };
-        if (typeof rt.parSubs[s.id].alerted !== "boolean") rt.parSubs[s.id].alerted = false;
+        if (!rt.parSubs[s.id]) rt.parSubs[s.id] = defaultSubRt(s);
+        fix(rt.parSubs[s.id]);
       }
+      if (typeof rt.masterElapsedMs !== "number") rt.masterElapsedMs = 0;
+      if (rt.masterStartAt === undefined) rt.masterStartAt = null;
+      if (typeof rt.seqElapsedMs !== "number") rt.seqElapsedMs = 0;
+      if (rt.seqStartAt === undefined) rt.seqStartAt = null;
       if (typeof rt.seqAlerted !== "boolean") rt.seqAlerted = false;
       if (typeof rt.masterAlerted !== "boolean") rt.masterAlerted = false;
-    } else if (typeof rt.alerted !== "boolean") {
-      rt.alerted = false;
+    } else {
+      fix(rt);
     }
     return rt;
   }
   function saveTileRt(id, rt) { lsSet("rt_" + id, rt); }
+
+  // 카운트다운(down) / 스톱워치(up)
+  function countModeOf(obj) { return obj && obj.countMode === "up" ? "up" : "down"; }
+  function masterModeOf(tile) { return tile && tile.masterCountMode === "up" ? "up" : "down"; }
+  function remainingOf(rt, now) {
+    return (rt.running && rt.endAt !== null) ? (rt.endAt - now) : (typeof rt.remainingMs === "number" ? rt.remainingMs : 0);
+  }
+  function elapsedOf(rt, now) {
+    return (rt.running && typeof rt.startAt === "number") ? (now - rt.startAt) : (rt.elapsedMs || 0);
+  }
+  function groupRemaining(rt, now) {
+    return (rt.masterRunning && rt.masterEndAt !== null) ? (rt.masterEndAt - now) : (rt.masterRemainingMs || 0);
+  }
+  function groupElapsed(rt, now) {
+    return (rt.masterRunning && typeof rt.masterStartAt === "number") ? (now - rt.masterStartAt) : (rt.masterElapsedMs || 0);
+  }
+  function stateText(running, up, shown) {
+    if (up) return running ? "진행중" : (shown > 0 ? "일시정지" : "대기");
+    return shown < 0 ? "초과" : running ? "진행중" : "대기";
+  }
+  function rtRun(o, now) {
+    o.running = true;
+    o.endAt = now + (typeof o.remainingMs === "number" ? o.remainingMs : 0);
+    o.startAt = now - (o.elapsedMs || 0);
+  }
+  function rtStop(o, now) {
+    if (o.running && typeof o.endAt === "number") o.remainingMs = o.endAt - now;
+    if (o.running && typeof o.startAt === "number") o.elapsedMs = now - o.startAt;
+    o.running = false;
+    o.endAt = null;
+    o.startAt = null;
+  }
 
   let board = loadBoard(activeBoardId) || loadBoard(boardIds[0]);
   if (!board) {
@@ -730,19 +783,34 @@
   }
 
   function advanceGroupSeq(tile, rt, now) {
-    if (tile.groupMode !== "seq" || !rt.masterRunning || rt.seqEndAt === null) return false;
+    if (tile.groupMode !== "seq" || !rt.masterRunning) return false;
+    const cur = tile.subs[rt.seqIndex];
+    // 스톱워치 하위는 0에 도달하지 않으므로 ⏭ 다음으로만 넘어간다
+    if (!cur || countModeOf(cur) !== "down") return false;
+    if (rt.seqEndAt === null) return false;
     let changed = false;
     while (rt.masterRunning && rt.seqEndAt !== null && now >= rt.seqEndAt) {
       const next = rt.seqIndex + 1;
       if (next < tile.subs.length) {
         const over = now - rt.seqEndAt;
+        const nsub = tile.subs[next];
         rt.seqIndex = next;
-        rt.seqRemainingMs = tile.subs[next].durationMs - over;
-        rt.seqEndAt = now + rt.seqRemainingMs;
+        rt.seqElapsedMs = 0;
+        if (countModeOf(nsub) === "up") {
+          rt.seqRemainingMs = nsub.durationMs;
+          rt.seqEndAt = null;
+          rt.seqStartAt = now;
+        } else {
+          rt.seqRemainingMs = nsub.durationMs - over;
+          rt.seqEndAt = now + rt.seqRemainingMs;
+          rt.seqStartAt = null;
+        }
         changed = true;
         notifyAlert("start", 988, 0.16);
       } else {
         rt.seqRemainingMs = rt.seqEndAt - now;
+        rt.seqEndAt = null;
+        rt.seqStartAt = null;
         if (!rt.seqAlerted) {
           rt.seqAlerted = true;
           changed = true;
@@ -855,8 +923,9 @@
       el.style.setProperty("--tile-c", COLORS[tile.color] || COLORS.blue);
 
       if (tile.kind === "single") {
-        const rem = (rt.running && rt.endAt !== null) ? (rt.endAt - now) : rt.remainingMs;
-        el.className = "tile" + (rt.running ? " running" : "") + (rem < 0 ? " over" : "");
+        const up = countModeOf(tile) === "up";
+        const shown = up ? elapsedOf(rt, now) : remainingOf(rt, now);
+        el.className = "tile" + (rt.running ? " running" : "") + (!up && shown < 0 ? " over" : "");
 
         const tap = document.createElement("div");
         tap.className = "tile-tap";
@@ -870,18 +939,25 @@
         nm.className = "tile-name";
         nm.textContent = tile.name;
         const st = document.createElement("span");
-        st.className = "tile-state";
-        st.textContent = rem < 0 ? "초과" : rt.running ? "진행중" : "대기";
-        top.append(dot, nm, st);
+        st.className = "tile-state tile-st";
+        st.textContent = stateText(rt.running, up, shown);
+        if (up) {
+          const modeChip = document.createElement("span");
+          modeChip.className = "tile-state tile-mode";
+          modeChip.textContent = "⏱";
+          top.append(dot, nm, modeChip, st);
+        } else {
+          top.append(dot, nm, st);
+        }
 
         const dig = document.createElement("div");
         dig.className = "tile-digits";
-        dig.textContent = fmt(rem);
+        dig.textContent = fmt(shown);
 
         const bar = document.createElement("div");
-        bar.className = "tile-bar";
+        bar.className = "tile-bar" + (up ? " hidden" : "");
         const fill = document.createElement("div");
-        fill.style.width = (tile.durationMs > 0 ? Math.max(0, Math.min(100, (rem / tile.durationMs) * 100)) : 0) + "%";
+        fill.style.width = (!up && tile.durationMs > 0 ? Math.max(0, Math.min(100, (shown / tile.durationMs) * 100)) : 0) + "%";
         bar.appendChild(fill);
 
         tap.append(top, dig, bar);
@@ -894,14 +970,16 @@
         rst.className = "mini-btn";
         rst.textContent = "↺ 리셋";
         rst.onclick = (e) => { e.stopPropagation(); resetSingle(tile.id); };
+        foot.append(rst);
 
-        const plus1 = document.createElement("button");
-        plus1.type = "button";
-        plus1.className = "mini-btn";
-        plus1.textContent = "+1분";
-        plus1.onclick = (e) => { e.stopPropagation(); adjustSingle(tile.id, 60000); };
-
-        foot.append(rst, plus1);
+        if (!up) {
+          const plus1 = document.createElement("button");
+          plus1.type = "button";
+          plus1.className = "mini-btn";
+          plus1.textContent = "+1분";
+          plus1.onclick = (e) => { e.stopPropagation(); adjustSingle(tile.id, 60000); };
+          foot.append(plus1);
+        }
         el.appendChild(foot);
 
         if (editMode) {
@@ -909,9 +987,13 @@
         }
       } else {
         // GROUP TILE
-        const rem = (rt.masterRunning && rt.masterEndAt !== null) ? (rt.masterEndAt - now) : rt.masterRemainingMs;
+        const mUp = masterModeOf(tile) === "up";
+        const shown = mUp ? groupElapsed(rt, now) : groupRemaining(rt, now);
         const total = tile.groupMode === "seq" ? tile.subs.reduce((a, s) => a + s.durationMs, 0) : tile.durationMs;
-        el.className = "tile group-tile" + (rt.masterRunning ? " running" : "") + (rem < 0 ? " over" : "");
+        const headState = mUp
+          ? (rt.masterRunning ? "전체 진행중" : (shown > 0 ? "일시정지" : "탭하여 전체 시작"))
+          : (shown < 0 ? "초과" : rt.masterRunning ? "전체 진행중" : "탭하여 전체 시작");
+        el.className = "tile group-tile" + (rt.masterRunning ? " running" : "") + (!mUp && shown < 0 ? " over" : "");
 
         const headTap = document.createElement("div");
         headTap.className = "group-head-tap";
@@ -927,16 +1009,19 @@
         const modeChip = document.createElement("span");
         modeChip.className = "tile-state";
         modeChip.textContent = tile.groupMode === "seq" ? "순차" : "동시";
+        const cmChip = document.createElement("span");
+        cmChip.className = "tile-state tile-mode";
+        cmChip.textContent = mUp ? "⏱" : "⏳";
         const st = document.createElement("span");
-        st.className = "tile-state";
-        st.textContent = rem < 0 ? "초과" : rt.masterRunning ? "전체 진행중" : "탭하여 전체 시작";
-        top.append(dot, nm, modeChip, st);
+        st.className = "tile-state tile-st";
+        st.textContent = headState;
+        top.append(dot, nm, modeChip, cmChip, st);
 
         const midRow = document.createElement("div");
         midRow.className = "group-head-row";
         const dig = document.createElement("div");
         dig.className = "group-digits";
-        dig.textContent = fmt(rem);
+        dig.textContent = fmt(shown);
 
         const headBtns = document.createElement("div");
         headBtns.style.display = "flex";
@@ -959,9 +1044,9 @@
         midRow.append(dig, headBtns);
 
         const bar = document.createElement("div");
-        bar.className = "tile-bar";
+        bar.className = "tile-bar" + (mUp ? " hidden" : "");
         const fill = document.createElement("div");
-        fill.style.width = (total > 0 ? Math.max(0, Math.min(100, (rem / total) * 100)) : 0) + "%";
+        fill.style.width = (!mUp && total > 0 ? Math.max(0, Math.min(100, (shown / total) * 100)) : 0) + "%";
         bar.appendChild(fill);
 
         headTap.append(top, midRow, bar);
@@ -972,19 +1057,25 @@
         subGrid.className = "group-sub-grid";
         tile.subs.forEach((s, idx) => {
           const subEl = document.createElement("div");
-          let sRem = s.durationMs;
+          const sUp = countModeOf(s) === "up";
+          let sShown = 0;
           let sRun = false;
           let isDone = false;
           if (tile.groupMode === "seq") {
-            if (idx < rt.seqIndex) { sRem = 0; isDone = true; }
-            else if (idx === rt.seqIndex) {
-              sRem = (rt.masterRunning && rt.seqEndAt !== null) ? (rt.seqEndAt - now) : rt.seqRemainingMs;
+            if (idx < rt.seqIndex) {
+              sShown = 0;
+              isDone = true;
+            } else if (idx === rt.seqIndex) {
+              if (sUp) sShown = (rt.masterRunning && typeof rt.seqStartAt === "number") ? (now - rt.seqStartAt) : (rt.seqElapsedMs || 0);
+              else sShown = (rt.masterRunning && rt.seqEndAt !== null) ? (rt.seqEndAt - now) : (rt.seqRemainingMs || 0);
               sRun = rt.masterRunning;
+            } else {
+              sShown = sUp ? 0 : s.durationMs;
             }
           } else {
-            const stSub = rt.parSubs[s.id] || { remainingMs: s.durationMs, running: false, endAt: null };
+            const stSub = rt.parSubs[s.id] || defaultSubRt(s);
             sRun = stSub.running;
-            sRem = (stSub.running && stSub.endAt !== null) ? (stSub.endAt - now) : stSub.remainingMs;
+            sShown = sUp ? elapsedOf(stSub, now) : remainingOf(stSub, now);
           }
           subEl.className = "sub-tile" + ((sRun || (tile.groupMode === "seq" && idx === rt.seqIndex)) ? " active" : "") + (isDone ? " done" : "");
 
@@ -1004,18 +1095,24 @@
           sNm.className = "sub-name";
           sNm.textContent = s.name;
           wrapL.append(num, sNm);
+          if (sUp) {
+            const sm = document.createElement("span");
+            sm.className = "sub-mode";
+            sm.textContent = "⏱";
+            wrapL.appendChild(sm);
+          }
 
           const sDig = document.createElement("span");
-          sDig.className = "sub-digits" + (sRem < 0 ? " over" : "");
-          sDig.textContent = fmt(sRem);
+          sDig.className = "sub-digits" + (!sUp && sShown < 0 ? " over" : "");
+          sDig.textContent = fmt(sShown);
 
           sTop.append(wrapL, sDig);
           subEl.appendChild(sTop);
 
           const sBar = document.createElement("div");
-          sBar.className = "tile-bar";
+          sBar.className = "tile-bar" + (sUp ? " hidden" : "");
           const sFill = document.createElement("div");
-          sFill.style.width = (s.durationMs > 0 ? Math.max(0, Math.min(100, (sRem / s.durationMs) * 100)) : 0) + "%";
+          sFill.style.width = (!sUp && s.durationMs > 0 ? Math.max(0, Math.min(100, (sShown / s.durationMs) * 100)) : 0) + "%";
           sBar.appendChild(sFill);
           subEl.appendChild(sBar);
 
@@ -1040,31 +1137,51 @@
   function buildSingleEditor(tile) {
     const ed = document.createElement("div");
     ed.className = "editor";
+    const up = countModeOf(tile) === "up";
+
     const r1 = document.createElement("div");
     r1.className = "ed-row";
     const nm = document.createElement("input");
     nm.type = "text";
     nm.value = tile.name;
-    r1.appendChild(nm);
-
-    const r2 = document.createElement("div");
-    r2.className = "ed-row";
-    const mIn = document.createElement("input");
-    mIn.type = "number"; mIn.min = 0; mIn.max = 999;
-    mIn.value = Math.floor(tile.durationMs / 60000);
-    const sIn = document.createElement("input");
-    sIn.type = "number"; sIn.min = 0; sIn.max = 59;
-    sIn.value = Math.floor((tile.durationMs % 60000) / 1000);
-    const saveB = document.createElement("button");
-    saveB.type = "button"; saveB.className = "mini-btn"; saveB.textContent = "저장";
-    saveB.onclick = () => {
-      tile.name = nm.value.trim() || tile.name;
-      const m = Math.max(0, parseInt(mIn.value || "0", 10));
-      const sc = Math.max(0, Math.min(59, parseInt(sIn.value || "0", 10)));
-      tile.durationMs = Math.max(1000, (m * 60 + sc) * 1000);
+    const modeB = document.createElement("button");
+    modeB.type = "button";
+    modeB.className = "mini-btn";
+    modeB.textContent = "⏳ 카운트다운 ↔ ⏱ 스톱워치";
+    modeB.title = up ? "지금은 스톱워치" : "지금은 카운트다운";
+    modeB.onclick = () => {
+      tile.countMode = up ? "down" : "up";
       saveBoard(board);
       resetSingle(tile.id);
     };
+    r1.append(nm, modeB);
+
+    const r2 = document.createElement("div");
+    r2.className = "ed-row";
+    if (!up) {
+      const mIn = document.createElement("input");
+      mIn.type = "number"; mIn.min = 0; mIn.max = 999;
+      mIn.value = Math.floor(tile.durationMs / 60000);
+      const sIn = document.createElement("input");
+      sIn.type = "number"; sIn.min = 0; sIn.max = 59;
+      sIn.value = Math.floor((tile.durationMs % 60000) / 1000);
+      const saveB = document.createElement("button");
+      saveB.type = "button"; saveB.className = "mini-btn"; saveB.textContent = "저장";
+      saveB.onclick = () => {
+        tile.name = nm.value.trim() || tile.name;
+        const m = Math.max(0, parseInt(mIn.value || "0", 10));
+        const sc = Math.max(0, Math.min(59, parseInt(sIn.value || "0", 10)));
+        tile.durationMs = Math.max(1000, (m * 60 + sc) * 1000);
+        saveBoard(board);
+        resetSingle(tile.id);
+      };
+      r2.append(mIn, document.createTextNode("분"), sIn, document.createTextNode("초"), saveB);
+    } else {
+      const saveNm = document.createElement("button");
+      saveNm.type = "button"; saveNm.className = "mini-btn"; saveNm.textContent = "이름 저장";
+      saveNm.onclick = () => { tile.name = nm.value.trim() || tile.name; saveBoard(board); renderTiles(); };
+      r2.appendChild(saveNm);
+    }
     const delB = document.createElement("button");
     delB.type = "button"; delB.className = "mini-btn danger";
     delB.textContent = confirmDelTileId === tile.id ? "삭제?" : "삭제";
@@ -1076,7 +1193,7 @@
       reloadRts();
       renderTiles();
     };
-    r2.append(mIn, document.createTextNode("분"), sIn, document.createTextNode("초"), saveB, delB);
+    r2.appendChild(delB);
 
     ed.append(r1, r2, makeColorRow(tile.color, (ck) => {
       tile.color = ck; saveBoard(board); renderTiles();
@@ -1087,6 +1204,8 @@
   function buildGroupEditor(tile) {
     const ed = document.createElement("div");
     ed.className = "editor";
+    const mUp = masterModeOf(tile) === "up";
+
     const r1 = document.createElement("div");
     r1.className = "ed-row";
     const nm = document.createElement("input");
@@ -1102,11 +1221,20 @@
       saveBoard(board);
       resetGroup(tile.id);
     };
-    r1.append(nm, modeB);
+    const mM = document.createElement("button");
+    mM.type = "button"; mM.className = "mini-btn";
+    mM.textContent = "상위 ⏳ 카운트다운 ↔ ⏱ 스톱워치";
+    mM.title = mUp ? "상위 타이머는 지금 스톱워치" : "상위 타이머는 지금 카운트다운";
+    mM.onclick = () => {
+      tile.masterCountMode = mUp ? "down" : "up";
+      saveBoard(board);
+      resetGroup(tile.id);
+    };
+    r1.append(nm, modeB, mM);
 
     const r2 = document.createElement("div");
     r2.className = "ed-row";
-    if (tile.groupMode === "par") {
+    if (tile.groupMode === "par" && !mUp) {
       const mIn = document.createElement("input");
       mIn.type = "number"; mIn.min = 0; mIn.max = 999;
       mIn.value = Math.floor(tile.durationMs / 60000);
@@ -1134,7 +1262,7 @@
     const addSub = document.createElement("button");
     addSub.type = "button"; addSub.className = "mini-btn"; addSub.textContent = "+ 하위 추가";
     addSub.onclick = () => {
-      tile.subs.push({ id: "s_" + Date.now().toString(36), name: `하위 ${tile.subs.length + 1}`, durationMs: 5 * 60 * 1000 });
+      tile.subs.push({ id: "s_" + Date.now().toString(36), name: `하위 ${tile.subs.length + 1}`, countMode: "down", durationMs: 5 * 60 * 1000 });
       saveBoard(board);
       resetGroup(tile.id);
     };
@@ -1161,26 +1289,49 @@
   function buildSubEditor(tile, sub) {
     const ed = document.createElement("div");
     ed.className = "editor";
+    const up = countModeOf(sub) === "up";
     const r = document.createElement("div");
     r.className = "ed-row";
     const nm = document.createElement("input");
     nm.type = "text"; nm.value = sub.name;
-    const mIn = document.createElement("input");
-    mIn.type = "number"; mIn.min = 0; mIn.max = 999;
-    mIn.value = Math.floor(sub.durationMs / 60000);
-    const sIn = document.createElement("input");
-    sIn.type = "number"; sIn.min = 0; sIn.max = 59;
-    sIn.value = Math.floor((sub.durationMs % 60000) / 1000);
-    const sv = document.createElement("button");
-    sv.type = "button"; sv.className = "mini-btn"; sv.textContent = "저장";
-    sv.onclick = () => {
-      sub.name = nm.value.trim() || sub.name;
-      const m = Math.max(0, parseInt(mIn.value || "0", 10));
-      const sc = Math.max(0, Math.min(59, parseInt(sIn.value || "0", 10)));
-      sub.durationMs = Math.max(1000, (m * 60 + sc) * 1000);
+    const modeB = document.createElement("button");
+    modeB.type = "button"; modeB.className = "mini-btn";
+    modeB.textContent = "⏳ 카운트다운 ↔ ⏱ 스톱워치";
+    modeB.title = up ? "지금은 스톱워치" : "지금은 카운트다운";
+    modeB.onclick = () => {
+      sub.countMode = up ? "down" : "up";
       saveBoard(board);
       resetGroup(tile.id);
     };
+    r.append(nm, modeB);
+    if (!up) {
+      const mIn = document.createElement("input");
+      mIn.type = "number"; mIn.min = 0; mIn.max = 999;
+      mIn.value = Math.floor(sub.durationMs / 60000);
+      const sIn = document.createElement("input");
+      sIn.type = "number"; sIn.min = 0; sIn.max = 59;
+      sIn.value = Math.floor((sub.durationMs % 60000) / 1000);
+      const sv = document.createElement("button");
+      sv.type = "button"; sv.className = "mini-btn"; sv.textContent = "저장";
+      sv.onclick = () => {
+        sub.name = nm.value.trim() || sub.name;
+        const m = Math.max(0, parseInt(mIn.value || "0", 10));
+        const sc = Math.max(0, Math.min(59, parseInt(sIn.value || "0", 10)));
+        sub.durationMs = Math.max(1000, (m * 60 + sc) * 1000);
+        saveBoard(board);
+        resetGroup(tile.id);
+      };
+      r.append(mIn, document.createTextNode("분"), sIn, document.createTextNode("초"), sv);
+    } else {
+      const sv = document.createElement("button");
+      sv.type = "button"; sv.className = "mini-btn"; sv.textContent = "저장";
+      sv.onclick = () => {
+        sub.name = nm.value.trim() || sub.name;
+        saveBoard(board);
+        resetGroup(tile.id);
+      };
+      r.appendChild(sv);
+    }
     const key = tile.id + ":" + sub.id;
     const dl = document.createElement("button");
     dl.type = "button"; dl.className = "mini-btn danger";
@@ -1192,23 +1343,19 @@
       saveBoard(board);
       resetGroup(tile.id);
     };
-    r.append(nm, mIn, document.createTextNode("분"), sIn, document.createTextNode("초"), sv, dl);
+    r.appendChild(dl);
     ed.appendChild(r);
     return ed;
   }
 
   // Controls
   function toggleSingle(id) {
-    const tile = board.tiles.find(t => t.id === id);
     const rt = rts[id];
     const now = Date.now();
     if (rt.running) {
-      rt.remainingMs = rt.endAt - now;
-      rt.running = false;
-      rt.endAt = null;
+      rtStop(rt, now);
     } else {
-      rt.running = true;
-      rt.endAt = now + rt.remainingMs;
+      rtRun(rt, now);
       if (rt.remainingMs > 0) rt.alerted = false;
       notifyAlert("start", 660, 0.08);
     }
@@ -1236,35 +1383,42 @@
     const rt = rts[id];
     const now = Date.now();
     if (rt.masterRunning) {
-      rt.masterRemainingMs = rt.masterEndAt - now;
+      if (typeof rt.masterEndAt === "number") rt.masterRemainingMs = rt.masterEndAt - now;
+      if (typeof rt.masterStartAt === "number") rt.masterElapsedMs = now - rt.masterStartAt;
       rt.masterRunning = false;
       rt.masterEndAt = null;
-      if (tile.groupMode === "seq" && rt.seqEndAt !== null) {
-        rt.seqRemainingMs = rt.seqEndAt - now;
-        rt.seqEndAt = null;
+      rt.masterStartAt = null;
+      if (tile.groupMode === "seq") {
+        if (rt.seqEndAt !== null) { rt.seqRemainingMs = rt.seqEndAt - now; rt.seqEndAt = null; }
+        if (typeof rt.seqStartAt === "number") rt.seqElapsedMs = now - rt.seqStartAt;
+        rt.seqStartAt = null;
       } else if (tile.groupMode === "par") {
         for (const s of tile.subs) {
           const st = rt.parSubs[s.id];
-          if (st && st.running && st.endAt !== null) {
-            st.remainingMs = st.endAt - now;
-            st.running = false;
-            st.endAt = null;
-          }
+          if (st && st.running) rtStop(st, now);
         }
       }
     } else {
       rt.masterRunning = true;
-      rt.masterEndAt = now + rt.masterRemainingMs;
+      rt.masterEndAt = now + (rt.masterRemainingMs || 0);
+      rt.masterStartAt = now - (rt.masterElapsedMs || 0);
       rt.masterAlerted = false;
       if (tile.groupMode === "seq" && tile.subs.length > 0) {
-        rt.seqEndAt = now + rt.seqRemainingMs;
+        const cur = tile.subs[rt.seqIndex] || tile.subs[0];
+        rt.seqIndex = tile.subs.indexOf(cur);
+        if (countModeOf(cur) === "up") {
+          rt.seqEndAt = null;
+          rt.seqStartAt = now - (rt.seqElapsedMs || 0);
+        } else {
+          rt.seqEndAt = now + (rt.seqRemainingMs || 0);
+          rt.seqStartAt = null;
+        }
         rt.seqAlerted = false;
       } else if (tile.groupMode === "par") {
         for (const s of tile.subs) {
           const st = rt.parSubs[s.id];
           if (st) {
-            st.running = true;
-            st.endAt = now + st.remainingMs;
+            rtRun(st, now);
             if (st.remainingMs > 0) st.alerted = false;
           }
         }
@@ -1281,12 +1435,20 @@
     if (rt.seqIndex + 1 >= tile.subs.length) return;
     const now = Date.now();
     rt.seqIndex += 1;
-    const dur = tile.subs[rt.seqIndex].durationMs;
+    const sub = tile.subs[rt.seqIndex];
     const rest = tile.subs.slice(rt.seqIndex).reduce((a, s) => a + s.durationMs, 0);
-    rt.seqRemainingMs = dur;
+    rt.seqRemainingMs = sub.durationMs;
+    rt.seqElapsedMs = 0;
     rt.masterRemainingMs = rest;
-    rt.seqEndAt = rt.masterRunning ? now + dur : null;
-    rt.masterEndAt = rt.masterRunning ? now + rest : null;
+    if (countModeOf(sub) === "up") {
+      rt.seqEndAt = null;
+      rt.seqStartAt = rt.masterRunning ? now : null;
+    } else {
+      rt.seqEndAt = rt.masterRunning ? now + sub.durationMs : null;
+      rt.seqStartAt = null;
+    }
+    if (masterModeOf(tile) === "up") rt.masterEndAt = null;
+    else rt.masterEndAt = rt.masterRunning ? now + rest : null;
     rt.seqAlerted = false;
     notifyAlert("start", 988, 0.12);
     saveTileRt(id, rt);
@@ -1298,12 +1460,21 @@
     const rt = rts[id];
     const now = Date.now();
     rt.seqIndex = idx;
-    const dur = tile.subs[idx].durationMs;
+    const sub = tile.subs[idx];
     const rest = tile.subs.slice(idx).reduce((a, s) => a + s.durationMs, 0);
-    rt.seqRemainingMs = dur;
+    rt.seqRemainingMs = sub.durationMs;
+    rt.seqElapsedMs = 0;
     rt.masterRemainingMs = rest;
-    rt.seqEndAt = rt.masterRunning ? now + dur : null;
-    rt.masterEndAt = rt.masterRunning ? now + rest : null;
+    if (countModeOf(sub) === "up") {
+      rt.seqEndAt = null;
+      rt.seqStartAt = rt.masterRunning ? now : null;
+    } else {
+      rt.seqEndAt = rt.masterRunning ? now + sub.durationMs : null;
+      rt.seqStartAt = null;
+    }
+    if (masterModeOf(tile) === "up") rt.masterEndAt = null;
+    else rt.masterEndAt = rt.masterRunning ? now + rest : null;
+    rt.seqAlerted = false;
     saveTileRt(id, rt);
     renderTiles();
   }
@@ -1314,12 +1485,9 @@
     if (!st) return;
     const now = Date.now();
     if (st.running) {
-      st.remainingMs = st.endAt - now;
-      st.running = false;
-      st.endAt = null;
+      rtStop(st, now);
     } else {
-      st.running = true;
-      st.endAt = now + st.remainingMs;
+      rtRun(st, now);
       if (st.remainingMs > 0) st.alerted = false;
       notifyAlert("start", 740, 0.08);
     }
@@ -1342,10 +1510,11 @@
       name: `새 그룹 ${board.tiles.length + 1}`,
       color: "amber",
       groupMode: "seq",
+      masterCountMode: "down",
       durationMs: 10 * 60 * 1000,
       subs: [
-        { id: "s1_" + Date.now().toString(36), name: "1단계", durationMs: 5 * 60 * 1000 },
-        { id: "s2_" + Date.now().toString(36), name: "2단계", durationMs: 5 * 60 * 1000 }
+        { id: "s1_" + Date.now().toString(36), name: "1단계", countMode: "down", durationMs: 5 * 60 * 1000 },
+        { id: "s2_" + Date.now().toString(36), name: "2단계", countMode: "down", durationMs: 5 * 60 * 1000 }
       ]
     };
     board.tiles.push(g);
@@ -1358,7 +1527,7 @@
 
   addSingleBtn.onclick = () => {
     const id = "t_" + Date.now().toString(36);
-    const t = { id, kind: "single", name: `타이머 ${board.tiles.length + 1}`, color: "blue", durationMs: 5 * 60 * 1000 };
+    const t = { id, kind: "single", name: `타이머 ${board.tiles.length + 1}`, color: "blue", countMode: "down", durationMs: 5 * 60 * 1000 };
     board.tiles.push(t);
     saveBoard(board);
     rts[id] = defaultTileRt(t);
@@ -1372,16 +1541,21 @@
     for (const tile of board.tiles) {
       const rt = rts[tile.id];
       if (tile.kind === "single") {
-        if (rt.running && rt.endAt !== null) rt.remainingMs = rt.endAt - now;
-        rt.running = false; rt.endAt = null;
+        if (rt.running) rtStop(rt, now);
       } else {
-        if (rt.masterRunning && rt.masterEndAt !== null) rt.masterRemainingMs = rt.masterEndAt - now;
-        rt.masterRunning = false; rt.masterEndAt = null;
-        if (rt.seqEndAt !== null) { rt.seqRemainingMs = rt.seqEndAt - now; rt.seqEndAt = null; }
-        for (const k of Object.keys(rt.parSubs)) {
-          const st = rt.parSubs[k];
-          if (st.running && st.endAt !== null) st.remainingMs = st.endAt - now;
-          st.running = false; st.endAt = null;
+        if (rt.masterRunning) {
+          if (typeof rt.masterEndAt === "number") rt.masterRemainingMs = rt.masterEndAt - now;
+          if (typeof rt.masterStartAt === "number") rt.masterElapsedMs = now - rt.masterStartAt;
+          rt.masterRunning = false;
+          rt.masterEndAt = null;
+          rt.masterStartAt = null;
+          if (rt.seqEndAt !== null) { rt.seqRemainingMs = rt.seqEndAt - now; rt.seqEndAt = null; }
+          if (typeof rt.seqStartAt === "number") rt.seqElapsedMs = now - rt.seqStartAt;
+          rt.seqStartAt = null;
+          for (const k of Object.keys(rt.parSubs)) {
+            const st = rt.parSubs[k];
+            if (st.running) rtStop(st, now);
+          }
         }
       }
       saveTileRt(tile.id, rt);
@@ -1427,9 +1601,10 @@
       if (!el) continue;
 
       if (tile.kind === "single") {
+        const up = countModeOf(tile) === "up";
         if (rt.running) anyLive = true;
-        const rem = (rt.running && rt.endAt !== null) ? (rt.endAt - now) : rt.remainingMs;
-        if (rt.running && rt.endAt !== null && now >= rt.endAt && !rt.alerted) {
+        const shown = up ? elapsedOf(rt, now) : remainingOf(rt, now);
+        if (!up && rt.running && rt.endAt !== null && now >= rt.endAt && !rt.alerted) {
           rt.alerted = true;
           saveTileRt(tile.id, rt);
           notifyAlert("end", 1320, 0.45);
@@ -1437,43 +1612,53 @@
         }
         const dig = el.querySelector(".tile-digits");
         const fill = el.querySelector(".tile-bar > div");
-        const stEl = el.querySelector(".tile-state");
-        if (dig) dig.textContent = fmt(rem);
-        if (stEl) stEl.textContent = rem < 0 ? "초과" : rt.running ? "진행중" : "대기";
-        if (fill && tile.durationMs > 0) fill.style.width = Math.max(0, Math.min(100, (rem / tile.durationMs) * 100)) + "%";
-        el.classList.toggle("over", rem < 0);
+        const stEl = el.querySelector(".tile-st");
+        if (dig) dig.textContent = fmt(shown);
+        if (fill && !up && tile.durationMs > 0) fill.style.width = Math.max(0, Math.min(100, (shown / tile.durationMs) * 100)) + "%";
+        if (stEl) stEl.textContent = stateText(rt.running, up, shown);
+        el.classList.toggle("over", !up && shown < 0);
       } else {
+        const mUp = masterModeOf(tile) === "up";
         let rtDirty = false;
         if (advanceGroupSeq(tile, rt, now)) {
           rtDirty = true;
           needRebuild = true;
         }
         if (rt.masterRunning || Object.values(rt.parSubs).some(x => x.running)) anyLive = true;
-        const rem = (rt.masterRunning && rt.masterEndAt !== null) ? (rt.masterEndAt - now) : rt.masterRemainingMs;
+        const shown = mUp ? groupElapsed(rt, now) : groupRemaining(rt, now);
         const total = tile.groupMode === "seq" ? tile.subs.reduce((a, s) => a + s.durationMs, 0) : tile.durationMs;
         const gDig = el.querySelector(".group-digits");
         const gFill = el.querySelector(".group-head-tap .tile-bar > div");
-        const gChips = el.querySelectorAll(".group-head-tap .tile-state");
-        const gSt = gChips.length ? gChips[gChips.length - 1] : null;
-        if (gDig) gDig.textContent = fmt(rem);
-        if (gSt) gSt.textContent = rem < 0 ? "초과" : rt.masterRunning ? "전체 진행중" : "탭하여 전체 시작";
-        if (gFill && total > 0) gFill.style.width = Math.max(0, Math.min(100, (rem / total) * 100)) + "%";
-        el.classList.toggle("over", rem < 0);
+        const gSt = el.querySelector(".group-head-tap .tile-st");
+        if (gDig) gDig.textContent = fmt(shown);
+        if (gFill && !mUp && total > 0) gFill.style.width = Math.max(0, Math.min(100, (shown / total) * 100)) + "%";
+        if (gSt) {
+          gSt.textContent = mUp
+            ? (rt.masterRunning ? "전체 진행중" : (shown > 0 ? "일시정지" : "탭하여 전체 시작"))
+            : (shown < 0 ? "초과" : rt.masterRunning ? "전체 진행중" : "탭하여 전체 시작");
+        }
+        el.classList.toggle("over", !mUp && shown < 0);
 
         const subEls = el.querySelectorAll(".sub-tile");
         let subEnded = false;
         tile.subs.forEach((s, idx) => {
           const se = subEls[idx];
           if (!se) return;
-          let sRem = s.durationMs;
+          const sUp = countModeOf(s) === "up";
+          let sShown = 0;
           if (tile.groupMode === "seq") {
-            if (idx < rt.seqIndex) sRem = 0;
-            else if (idx === rt.seqIndex) sRem = (rt.masterRunning && rt.seqEndAt !== null) ? (rt.seqEndAt - now) : rt.seqRemainingMs;
+            if (idx < rt.seqIndex) sShown = 0;
+            else if (idx === rt.seqIndex) {
+              if (sUp) sShown = (rt.masterRunning && typeof rt.seqStartAt === "number") ? (now - rt.seqStartAt) : (rt.seqElapsedMs || 0);
+              else sShown = (rt.masterRunning && rt.seqEndAt !== null) ? (rt.seqEndAt - now) : (rt.seqRemainingMs || 0);
+            } else {
+              sShown = sUp ? 0 : s.durationMs;
+            }
           } else {
             const st = rt.parSubs[s.id];
             if (st) {
-              sRem = (st.running && st.endAt !== null) ? (st.endAt - now) : st.remainingMs;
-              if (st.running && st.endAt !== null && now >= st.endAt && !st.alerted) {
+              sShown = sUp ? elapsedOf(st, now) : remainingOf(st, now);
+              if (!sUp && st.running && st.endAt !== null && now >= st.endAt && !st.alerted) {
                 st.alerted = true;
                 rtDirty = true;
                 subEnded = true;
@@ -1484,11 +1669,11 @@
           }
           const sd = se.querySelector(".sub-digits");
           const sf = se.querySelector(".tile-bar > div");
-          if (sd) { sd.textContent = fmt(sRem); sd.classList.toggle("over", sRem < 0); }
-          if (sf && s.durationMs > 0) sf.style.width = Math.max(0, Math.min(100, (sRem / s.durationMs) * 100)) + "%";
+          if (sd) { sd.textContent = fmt(sShown); sd.classList.toggle("over", !sUp && sShown < 0); }
+          if (sf && !sUp && s.durationMs > 0) sf.style.width = Math.max(0, Math.min(100, (sShown / s.durationMs) * 100)) + "%";
         });
 
-        if (tile.groupMode === "par" && rt.masterRunning && rt.masterEndAt !== null && now >= rt.masterEndAt && !rt.masterAlerted) {
+        if (!mUp && tile.groupMode === "par" && rt.masterRunning && rt.masterEndAt !== null && now >= rt.masterEndAt && !rt.masterAlerted) {
           rt.masterAlerted = true;
           rtDirty = true;
           if (!subEnded) {
@@ -1541,10 +1726,11 @@
           name: t.name,
           color: t.color,
           groupMode: t.groupMode,
+          masterCountMode: masterModeOf(t),
           durationMs: t.durationMs,
-          subs: t.subs.map(s => ({ name: s.name, durationMs: s.durationMs }))
+          subs: t.subs.map(s => ({ name: s.name, countMode: countModeOf(s), durationMs: s.durationMs }))
         }
-      : { kind: t.kind, name: t.name, color: t.color, durationMs: t.durationMs });
+      : { kind: t.kind, name: t.name, color: t.color, countMode: countModeOf(t), durationMs: t.durationMs });
     return { v: 1, name: board.name, tiles };
   }
 
@@ -1587,6 +1773,7 @@
   // 공유 링크에서 온 값은 밖에서 들어온 데이터이므로 모양을 검사하고 필요한 것만 남긴다
   function cleanSharedTiles(raw) {
     if (!Array.isArray(raw)) return null;
+    const mode = (v) => (v === "up" ? "up" : "down");
     const out = [];
     raw.slice(0, 40).forEach((t) => {
       if (!t || typeof t !== "object") return;
@@ -1595,7 +1782,7 @@
       const color = COLOR_KEYS.indexOf(t.color) !== -1 ? t.color : (kind === "group" ? "amber" : "blue");
       const durationMs = clampDur(t.durationMs, 5 * 60 * 1000);
       if (kind === "single") {
-        out.push({ id: "x", kind: "single", name, color, durationMs });
+        out.push({ id: "x", kind: "single", name, color, countMode: mode(t.countMode), durationMs });
         return;
       }
       const subs = (Array.isArray(t.subs) ? t.subs.slice(0, 30) : [])
@@ -1603,6 +1790,7 @@
         .map((s, i) => ({
           id: "x" + i,
           name: (typeof s.name === "string" ? s.name.trim().slice(0, 60) : "") || `하위 ${i + 1}`,
+          countMode: mode(s.countMode),
           durationMs: clampDur(s.durationMs, 5 * 60 * 1000)
         }));
       out.push({
@@ -1611,6 +1799,7 @@
         name,
         color,
         groupMode: t.groupMode === "par" ? "par" : "seq",
+        masterCountMode: mode(t.masterCountMode),
         durationMs,
         subs
       });
