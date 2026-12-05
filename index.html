@@ -737,6 +737,26 @@
     lsSet("fix_sub_names", true);
   }
 
+  // 1회성 정리: 예전 예시 그룹의 첫 항목 이름 '출발'이 저장된 보드에 남아 있으면 '항목 1'로 맞춘다
+  if (!lsGet("fix_sub1_chulbal", false)) {
+    for (const bid of boardIds) {
+      const b = loadBoard(bid);
+      if (!b || !Array.isArray(b.tiles)) continue;
+      let changed = false;
+      for (const t of b.tiles) {
+        if (!Array.isArray(t.subs)) continue;
+        t.subs.forEach((s, i) => {
+          if (i === 0 && s && typeof s.name === "string" && s.name.trim() === "출발") {
+            s.name = "항목 1";
+            changed = true;
+          }
+        });
+      }
+      if (changed) saveBoard(b);
+    }
+    lsSet("fix_sub1_chulbal", true);
+  }
+
   function loadBoard(id) {
     const saved = lsGet("board_" + id, null);
     if (saved) return saved;
