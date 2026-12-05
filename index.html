@@ -436,10 +436,11 @@
   .swatch.picked { border-color: var(--text); transform: scale(1.1); }
   .board-edit {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
     align-items: center;
   }
-  .board-edit input[type="text"] { flex: 1; min-width: 0; }
+  .board-edit input[type="text"] { flex: 1 1 130px; min-width: 0; }
 
   .empty-hint {
     grid-column: 1 / -1;
@@ -533,6 +534,7 @@
   <div id="boardEditBar" class="board-edit hidden">
     <input id="boardNameInput" type="text" placeholder="보드 이름" aria-label="보드 이름" />
     <button id="boardNameSaveBtn" class="mini-btn" type="button">이름 저장</button>
+    <button id="boardDeleteBtn" class="mini-btn danger" type="button">보드 삭제</button>
   </div>
 
   <div class="add-bar">
@@ -599,6 +601,7 @@
   let editMode = false;
   let confirmDelTileId = null;
   let confirmDelSubKey = null;
+  let confirmDelBoard = false;
 
   if (!Array.isArray(boardIds) || boardIds.length === 0) {
     boardIds = DEFAULT_BOARDS.map(b => b.id);
@@ -618,6 +621,20 @@
     }
   }
 
+  // 1회성 정리: 예시 보드가 빠지며 혼자 남은 '보드 3'을 '보드 1'로 바꾼다 (안의 타이머는 그대로)
+  if (!lsGet("fix_b1", false)) {
+    const firstB = boardIds.length ? loadBoard(boardIds[0]) : null;
+    const nameTaken = boardIds.slice(1).some(id => {
+      const b = loadBoard(id);
+      return b && b.name === "보드 1";
+    });
+    if (firstB && firstB.name === "보드 3" && !nameTaken) {
+      firstB.name = "보드 1";
+      saveBoard(firstB);
+    }
+    lsSet("fix_b1", true);
+  }
+
   function loadBoard(id) {
     const saved = lsGet("board_" + id, null);
     if (saved) return saved;
@@ -625,6 +642,18 @@
     return def ? JSON.parse(JSON.stringify(def)) : null;
   }
   function saveBoard(b) { lsSet("board_" + b.id, b); }
+
+  // 새 보드 이름: 지금 쓰지 않는 가장 작은 번호 (보드 1, 보드 2, 보드 3 …)
+  function nextBoardName() {
+    const used = new Set();
+    for (const id of boardIds) {
+      const b = loadBoard(id);
+      if (b && typeof b.name === "string") used.add(b.name.trim());
+    }
+    let n = 1;
+    while (used.has("보드 " + n)) n++;
+    return "보드 " + n;
+  }
 
   function defaultSubRt(s) {
     return { remainingMs: s.durationMs, running: false, endAt: null, elapsedMs: 0, startAt: null, alerted: false };
@@ -828,6 +857,7 @@
   const boardEditBar = document.getElementById("boardEditBar");
   const boardNameInput = document.getElementById("boardNameInput");
   const boardNameSaveBtn = document.getElementById("boardNameSaveBtn");
+  const boardDeleteBtn = document.getElementById("boardDeleteBtn");
   const editBtn = document.getElementById("editBtn");
   const boardStrip = document.getElementById("boardStrip");
   const tileGrid = document.getElementById("tileGrid");
@@ -857,6 +887,7 @@
         reloadRts();
         confirmDelTileId = null;
         confirmDelSubKey = null;
+        resetDelBoardConfirm();
         renderAll();
       };
       boardStrip.appendChild(btn);
@@ -867,7 +898,7 @@
     addB.textContent = "+ 새 보드";
     addB.onclick = () => {
       const id = "b_" + Date.now().toString(36);
-      const nb = { id, name: `보드 ${boardIds.length + 1}`, tiles: [] };
+      const nb = { id, name: nextBoardName(), tiles: [] };
       boardIds.push(id);
       lsSet("board_ids", boardIds);
       saveBoard(nb);
@@ -1230,7 +1261,7 @@
       saveBoard(board);
       resetGroup(tile.id);
     };
-    r1.append(nm, modeB, mM);
+    r1.append(nm, mM, modeB);
 
     const r2 = document.createElement("div");
     r2.className = "ed-row";
@@ -1583,10 +1614,57 @@
     if (e.key === "Enter") { e.preventDefault(); boardNameSaveBtn.click(); }
   });
 
+  function resetDelBoardConfirm() {
+    confirmDelBoard = false;
+    boardDeleteBtn.textContent = "보드 삭제";
+  }
+
+  boardDeleteBtn.onclick = () => {
+    if (!confirmDelBoard) {
+      confirmDelBoard = true;
+      boardDeleteBtn.textContent = "삭제?";
+      return;
+    }
+    resetDelBoardConfirm();
+    const curId = board.id;
+    const delName = board.name;
+    for (const t of board.tiles) lsDel("rt_" + t.id);
+    lsDel("board_" + curId);
+    const idx = Math.max(0, boardIds.indexOf(curId));
+    boardIds = boardIds.filter(id => id !== curId);
+    confirmDelTileId = null;
+    confirmDelSubKey = null;
+    if (boardIds.length === 0) {
+      // 마지막 보드였으면 빈 '보드 1'로 초기화
+      const nb = JSON.parse(JSON.stringify(DEFAULT_BOARDS[0]));
+      boardIds = [nb.id];
+      lsSet("board_ids", boardIds);
+      saveBoard(nb);
+      activeBoardId = nb.id;
+      lsSet("active_board", nb.id);
+      board = nb;
+      editMode = false;
+      reloadRts();
+      renderAll();
+      showToast("마지막 보드를 삭제해 빈 '보드 1'로 초기화했어요", 2600);
+      return;
+    }
+    lsSet("board_ids", boardIds);
+    const nextId = boardIds[Math.min(idx, boardIds.length - 1)];
+    activeBoardId = nextId;
+    lsSet("active_board", nextId);
+    board = loadBoard(nextId);
+    editMode = true;
+    reloadRts();
+    renderAll();
+    showToast("'" + delName + "' 보드를 삭제했어요", 1800);
+  };
+
   editBtn.onclick = () => {
     editMode = !editMode;
     confirmDelTileId = null;
     confirmDelSubKey = null;
+    resetDelBoardConfirm();
     renderAll();
   };
 
