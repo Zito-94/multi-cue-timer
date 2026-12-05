@@ -1,4 +1,4 @@
-/* 멀티 큐 타이머 - 오프라인 PWA 서비스 워커 (cache-first) */
+/* 멀티 큐 타이머 - 오프라인 PWA 서비스 워커 (문서는 네트워크 우선, 나머지는 캐시 우선) */
 const CACHE = "multi-cue-timer-v2";
 const ASSETS = [
   "./",
@@ -29,6 +29,25 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
+
+  // 페이지 문서는 네트워크 우선: 새 버전이 열자마자 반영되고, 오프라인일 때만 캐시를 쓴다
+  if (req.mode === "navigate") {
+    event.respondWith(
+      fetch(new Request(req.url, { credentials: "same-origin", cache: "no-cache" }))
+        .then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE)
+              .then((cache) => cache.put(new Request(req.url), copy))
+              .catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => caches.match(req, { ignoreSearch: true })
+          .then((hit) => hit || caches.match("./index.html")))
+    );
+    return;
+  }
 
   event.respondWith(
     caches.match(req, { ignoreSearch: true }).then((hit) => {
