@@ -1285,6 +1285,8 @@
     col.append(label, dial);
 
     let current = start;
+    let desired = start;
+    let smoothUntil = 0;
     let lastIdx = -1;
 
     function paint(idx) {
@@ -1302,12 +1304,16 @@
       try { scroller.scrollTo({ top, behavior: smooth ? "smooth" : "auto" }); }
       catch { scroller.scrollTop = top; }
       current = val;
+      desired = val;
       paint(val - min);
+      if (smooth) smoothUntil = Date.now() + 420;
     }
 
     scroller.addEventListener("scroll", () => {
       const idx = indexAtScroll();
       current = min + idx;
+      // 부드럽게 이동하는 중에는 키 입력이 목표값을 유지하도록 desired를 건드리지 않는다
+      if (Date.now() > smoothUntil) desired = current;
       paint(idx);
     }, { passive: true });
 
@@ -1317,7 +1323,7 @@
         : e.key === "Home" ? -999 : e.key === "End" ? 999 : 0;
       if (!step) return;
       e.preventDefault();
-      scrollToValue(current + step, true);
+      scrollToValue(desired + step, true);
     });
 
     requestAnimationFrame(() => {
