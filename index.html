@@ -1437,7 +1437,9 @@
         }
         const dig = el.querySelector(".tile-digits");
         const fill = el.querySelector(".tile-bar > div");
+        const stEl = el.querySelector(".tile-state");
         if (dig) dig.textContent = fmt(rem);
+        if (stEl) stEl.textContent = rem < 0 ? "초과" : rt.running ? "진행중" : "대기";
         if (fill && tile.durationMs > 0) fill.style.width = Math.max(0, Math.min(100, (rem / tile.durationMs) * 100)) + "%";
         el.classList.toggle("over", rem < 0);
       } else {
@@ -1451,7 +1453,10 @@
         const total = tile.groupMode === "seq" ? tile.subs.reduce((a, s) => a + s.durationMs, 0) : tile.durationMs;
         const gDig = el.querySelector(".group-digits");
         const gFill = el.querySelector(".group-head-tap .tile-bar > div");
+        const gChips = el.querySelectorAll(".group-head-tap .tile-state");
+        const gSt = gChips.length ? gChips[gChips.length - 1] : null;
         if (gDig) gDig.textContent = fmt(rem);
+        if (gSt) gSt.textContent = rem < 0 ? "초과" : rt.masterRunning ? "전체 진행중" : "탭하여 전체 시작";
         if (gFill && total > 0) gFill.style.width = Math.max(0, Math.min(100, (rem / total) * 100)) + "%";
         el.classList.toggle("over", rem < 0);
 
