@@ -119,6 +119,13 @@
     border-color: var(--c-amber);
     color: var(--c-amber);
   }
+  .chip-btn, .mini-btn, .board-tab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+  }
+  .chip-btn > svg, .mini-btn > svg, .board-tab > svg { display: block; flex-shrink: 0; }
 
   /* Board Tabs */
   .board-strip {
@@ -533,7 +540,13 @@
     text-align: center;
     color: var(--text-dim);
   }
-  .empty-icon { font-size: 30px; line-height: 1; margin-bottom: 10px; }
+  .empty-icon {
+    display: flex;
+    justify-content: center;
+    color: var(--text-dim);
+    line-height: 1;
+    margin-bottom: 10px;
+  }
   .empty-title { margin: 0 0 6px; font-size: 15px; font-weight: 800; color: var(--text); }
   .empty-desc { margin: 0; font-size: 12.5px; line-height: 1.55; }
 
@@ -606,8 +619,8 @@
       <span class="brand-title">멀티 큐 타이머</span>
     </div>
     <div class="top-actions">
-      <button id="alertBtn" class="chip-btn on" type="button">🔊 소리</button>
-      <button id="editBtn" class="chip-btn" type="button">✏️ 편집</button>
+      <button id="alertBtn" class="chip-btn on" type="button" data-icon="sound">소리</button>
+      <button id="editBtn" class="chip-btn" type="button" data-icon="pencil">편집</button>
     </div>
   </div>
 
@@ -616,14 +629,14 @@
   <div id="boardEditBar" class="board-edit hidden">
     <input id="boardNameInput" type="text" placeholder="보드 이름" aria-label="보드 이름" />
     <button id="boardNameSaveBtn" class="mini-btn" type="button">이름 저장</button>
-    <button id="boardDeleteBtn" class="mini-btn danger" type="button">보드 삭제</button>
+    <button id="boardDeleteBtn" class="mini-btn danger" type="button" data-icon="trash">보드 삭제</button>
   </div>
 
   <div class="add-bar">
-    <button id="addGroupBtn" class="chip-btn" type="button">+ 그룹·항목 추가</button>
-    <button id="addSingleBtn" class="chip-btn" type="button">+ 단독 타일 추가</button>
-    <button id="stopBoardBtn" class="chip-btn" type="button">■ 보드 전체 정지</button>
-    <button id="shareBoardBtn" class="chip-btn" type="button">📤 보드 공유</button>
+    <button id="addGroupBtn" class="chip-btn" type="button" data-icon="plus">그룹·항목 추가</button>
+    <button id="addSingleBtn" class="chip-btn" type="button" data-icon="plus">단독 타일 추가</button>
+    <button id="stopBoardBtn" class="chip-btn" type="button" data-icon="stop">보드 전체 정지</button>
+    <button id="shareBoardBtn" class="chip-btn" type="button" data-icon="share">보드 공유</button>
   </div>
 
   <div id="shareToast" class="share-toast hidden" role="status" aria-live="polite"></div>
@@ -632,7 +645,7 @@
     <div class="share-panel-title">보드 공유 링크</div>
     <textarea id="shareLinkText" class="share-link" rows="3" readonly spellcheck="false" aria-label="보드 공유 링크"></textarea>
     <div class="share-panel-actions">
-      <button id="shareCopyBtn" class="mini-btn" type="button">📋 복사</button>
+      <button id="shareCopyBtn" class="mini-btn" type="button" data-icon="copy">복사</button>
       <button id="shareCloseBtn" class="chip-btn" type="button">닫기</button>
     </div>
     <p class="share-hint">링크를 길게 눌러 복사할 수도 있어요</p>
@@ -668,13 +681,66 @@
     try { localStorage.removeItem(PREFIX + k); } catch {}
   }
 
+  // 단색 라인 아이콘: 아래 고정 경로만 그린다. 사용자 입력 문자열은 여기에 닿지 않는다.
+  const ICON_PATHS = {
+    sound: '<path d="M4 9.5h3L11 6v12L7 14.5H4z"/><path d="M14.5 9.2a3.8 3.8 0 0 1 0 5.6"/><path d="M17 6.5a7.4 7.4 0 0 1 0 11"/>',
+    mute: '<path d="M4 9.5h3L11 6v12L7 14.5H4z"/><path d="M15 9.5l5 5"/><path d="M20 9.5l-5 5"/>',
+    vibrate: '<rect x="8.5" y="3.5" width="7" height="17" rx="2"/><path d="M4.5 8.5v7"/><path d="M2 10.5v3"/><path d="M19.5 8.5v7"/><path d="M22 10.5v3"/>',
+    bell: '<path d="M6 9.5a6 6 0 0 1 12 0c0 3.6 1.2 5 1.8 5.6H4.2C4.8 14.5 6 13.1 6 9.5z"/><path d="M10 18.5a2 2 0 0 0 4 0"/>',
+    pencil: '<path d="M4 20l4.6-1.1L19 8.5a2.12 2.12 0 0 0-3-3L5.1 15.9 4 20z"/><path d="M13.7 8l2.8 2.8"/>',
+    check: '<path d="M4.5 12.5l4.8 4.8L19.5 7"/>',
+    share: '<path d="M12 3.5v11"/><path d="M8 7.3l4-3.8 4 3.8"/><path d="M5.5 13v6a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-6"/>',
+    copy: '<rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2"/><path d="M15.5 8.5V5.5a1 1 0 0 0-1-1H5.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3"/>',
+    plus: '<path d="M12 5.5v13"/><path d="M5.5 12h13"/>',
+    stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2.2"/>',
+    reset: '<path d="M3 4.5v6h6"/><path d="M3.6 10.5a9 9 0 1 0 2.2-5.6L3 10.5"/>',
+    next: '<path d="M6.5 5.5l9 6.5-9 6.5z"/><path d="M18.5 5.5v13"/>',
+    trash: '<path d="M4 6.5h16"/><path d="M9.5 6.5V4.8a1.3 1.3 0 0 1 1.3-1.3h2.4a1.3 1.3 0 0 1 1.3 1.3v1.7"/><path d="M6.5 6.5l.9 12.4a1.2 1.2 0 0 0 1.2 1.1h6.8a1.2 1.2 0 0 0 1.2-1.1l.9-12.4"/><path d="M10.5 10.5v6"/><path d="M13.5 10.5v6"/>',
+    timer: '<circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4.3l2.8 1.6"/><path d="M9.5 2.5h5"/>'
+  };
+
+  function iconEl(name, size) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", String(size || 15));
+    svg.setAttribute("height", String(size || 15));
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    svg.innerHTML = ICON_PATHS[name] || "";
+    return svg;
+  }
+
+  // 버튼 안을 아이콘 + 텍스트로 다시 채운다 (텍스트는 textContent로만)
+  function setIconLabel(el, iconName, label) {
+    const small = el.classList && el.classList.contains("mini-btn");
+    el.textContent = "";
+    el.appendChild(iconEl(iconName, small ? 14 : 15));
+    const span = document.createElement("span");
+    span.textContent = label;
+    el.appendChild(span);
+  }
+
+  // HTML에 data-icon으로 표시해 둔 정적 버튼에 아이콘을 붙인다
+  function applyStaticIcons() {
+    document.querySelectorAll("[data-icon]").forEach((el) => {
+      const name = el.getAttribute("data-icon");
+      if (el.dataset.iconDone === "1") return;
+      el.dataset.iconDone = "1";
+      setIconLabel(el, name, el.textContent.trim());
+    });
+  }
+
   let boardIds = lsGet("board_ids", null);
   let activeBoardId = lsGet("active_board", null);
   const ALERT_MODES = [
-    { id: "sound", label: "🔊 소리" },
-    { id: "vibrate", label: "📳 진동" },
-    { id: "both", label: "🔔 소리+진동" },
-    { id: "mute", label: "🔕 무음" }
+    { id: "sound", icon: "sound", label: "소리" },
+    { id: "vibrate", icon: "vibrate", label: "진동" },
+    { id: "both", icon: "bell", label: "소리+진동" },
+    { id: "mute", icon: "mute", label: "무음" }
   ];
   let alertMode = lsGet("alert_mode", null);
   if (!ALERT_MODES.some(m => m.id === alertMode)) {
@@ -1017,7 +1083,7 @@
     const addB = document.createElement("button");
     addB.type = "button";
     addB.className = "board-tab";
-    addB.textContent = "+ 새 보드";
+    setIconLabel(addB, "plus", "새 보드");
     addB.onclick = () => {
       const id = "b_" + Date.now().toString(36);
       const nb = { id, name: nextBoardName(), tiles: [] };
@@ -1057,7 +1123,7 @@
       hint.className = "empty-hint";
       const icon = document.createElement("div");
       icon.className = "empty-icon";
-      icon.textContent = "⏱️";
+      icon.appendChild(iconEl("timer", 34));
       const title = document.createElement("p");
       title.className = "empty-title";
       title.textContent = "아직 타이머가 없어요";
@@ -1121,7 +1187,7 @@
         const rst = document.createElement("button");
         rst.type = "button";
         rst.className = "mini-btn";
-        rst.textContent = "↺ 리셋";
+        setIconLabel(rst, "reset", "리셋");
         rst.onclick = (e) => { e.stopPropagation(); resetSingle(tile.id); };
         foot.append(rst);
 
@@ -1183,14 +1249,14 @@
           const nxt = document.createElement("button");
           nxt.type = "button";
           nxt.className = "mini-btn";
-          nxt.textContent = "⏭ 다음";
+          setIconLabel(nxt, "next", "다음");
           nxt.onclick = (e) => { e.stopPropagation(); nextGroupSeq(tile.id); };
           headBtns.appendChild(nxt);
         }
         const rst = document.createElement("button");
         rst.type = "button";
         rst.className = "mini-btn";
-        rst.textContent = "↺ 리셋";
+        setIconLabel(rst, "reset", "리셋");
         rst.onclick = (e) => { e.stopPropagation(); resetGroup(tile.id); };
         headBtns.appendChild(rst);
 
@@ -1510,7 +1576,7 @@
     }
 
     const addSub = document.createElement("button");
-    addSub.type = "button"; addSub.className = "mini-btn"; addSub.textContent = "+ 항목 추가";
+    addSub.type = "button"; addSub.className = "mini-btn"; setIconLabel(addSub, "plus", "항목 추가");
     addSub.onclick = () => {
       tile.subs.push({ id: "s_" + Date.now().toString(36), name: `항목 ${tile.subs.length + 1}`, countMode: "down", durationMs: 5 * 60 * 1000 });
       saveBoard(board);
@@ -1828,13 +1894,13 @@
 
   function resetDelBoardConfirm() {
     confirmDelBoard = false;
-    boardDeleteBtn.textContent = "보드 삭제";
+    setIconLabel(boardDeleteBtn, "trash", "보드 삭제");
   }
 
   boardDeleteBtn.onclick = () => {
     if (!confirmDelBoard) {
       confirmDelBoard = true;
-      boardDeleteBtn.textContent = "삭제?";
+      setIconLabel(boardDeleteBtn, "trash", "삭제?");
       return;
     }
     resetDelBoardConfirm();
@@ -2173,10 +2239,11 @@
 
   function syncChrome() {
     const mode = ALERT_MODES.find(m => m.id === alertMode) || ALERT_MODES[0];
-    alertBtn.textContent = mode.label;
+    setIconLabel(alertBtn, mode.icon, mode.label);
     alertBtn.classList.toggle("on", alertMode !== "mute");
     editBtn.classList.toggle("on", editMode);
-    editBtn.textContent = editMode ? "✓ 완료" : "✏️ 편집";
+    if (editMode) setIconLabel(editBtn, "check", "완료");
+    else setIconLabel(editBtn, "pencil", "편집");
     boardEditBar.classList.toggle("hidden", !editMode);
     if (document.activeElement !== boardNameInput) boardNameInput.value = board.name;
   }
@@ -2187,6 +2254,7 @@
     renderTiles();
   }
 
+  applyStaticIcons();
   renderAll();
   handleShareHash();
   setInterval(tick, 200);
