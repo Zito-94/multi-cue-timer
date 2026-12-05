@@ -215,8 +215,9 @@
   .tile-top {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    flex-wrap: wrap;
     gap: 6px;
+    row-gap: 4px;
   }
   .tile-dot {
     width: 8px;
@@ -231,8 +232,8 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    flex: 1;
-    min-width: 0;
+    flex: 1 1 60px;
+    min-width: 60px;
   }
   .tile-state {
     font-size: 10px;
@@ -242,6 +243,7 @@
     background: var(--surface-2);
     color: var(--text-dim);
     flex-shrink: 0;
+    white-space: nowrap;
   }
   .tile.running .tile-state {
     background: var(--tile-c);
@@ -538,7 +540,7 @@
   .sub-tile.flash { animation: tileflash 0.6s ease-out 2; }
 
   .tile-mode { background: transparent; color: var(--text-dim); }
-  .sub-mode { font-size: 10px; font-weight: 800; color: var(--text-dim); flex-shrink: 0; }
+  .sub-mode { font-size: 10px; font-weight: 800; color: var(--text-dim); flex-shrink: 0; white-space: nowrap; }
 
   .share-toast {
     position: fixed;
@@ -713,6 +715,26 @@
       saveBoard(firstB);
     }
     lsSet("fix_b1", true);
+  }
+
+  // 1회성 정리: 예전 기본 항목 이름 '1단계·2단계'를 '항목 1·항목 2'로 맞춘다 (직접 지은 이름은 그대로)
+  if (!lsGet("fix_sub_names", false)) {
+    for (const bid of boardIds) {
+      const b = loadBoard(bid);
+      if (!b || !Array.isArray(b.tiles)) continue;
+      let changed = false;
+      for (const t of b.tiles) {
+        if (!Array.isArray(t.subs)) continue;
+        t.subs.forEach((s, i) => {
+          if (typeof s.name === "string" && s.name.trim() === (i + 1) + "단계") {
+            s.name = "항목 " + (i + 1);
+            changed = true;
+          }
+        });
+      }
+      if (changed) saveBoard(b);
+    }
+    lsSet("fix_sub_names", true);
   }
 
   function loadBoard(id) {
@@ -1055,7 +1077,7 @@
         if (up) {
           const modeChip = document.createElement("span");
           modeChip.className = "tile-state tile-mode";
-          modeChip.textContent = "⏱";
+          modeChip.textContent = "스톱워치";
           top.append(dot, nm, modeChip, st);
         } else {
           top.append(dot, nm, st);
@@ -1122,7 +1144,7 @@
         modeChip.textContent = tile.groupMode === "seq" ? "순차" : "동시";
         const cmChip = document.createElement("span");
         cmChip.className = "tile-state tile-mode";
-        cmChip.textContent = mUp ? "⏱" : "⏳";
+        cmChip.textContent = mUp ? "스톱워치" : "카운트다운";
         const st = document.createElement("span");
         st.className = "tile-state tile-st";
         st.textContent = headState;
@@ -1209,7 +1231,7 @@
           if (sUp) {
             const sm = document.createElement("span");
             sm.className = "sub-mode";
-            sm.textContent = "⏱";
+            sm.textContent = "스톱워치";
             wrapL.appendChild(sm);
           }
 
@@ -1364,7 +1386,7 @@
     const modeB = document.createElement("button");
     modeB.type = "button";
     modeB.className = "mini-btn";
-    modeB.textContent = up ? "⏱ 스톱워치" : "⏳ 카운트다운";
+    modeB.textContent = up ? "스톱워치" : "카운트다운";
     modeB.title = up ? "지금 스톱워치 · 누르면 카운트다운" : "지금 카운트다운 · 누르면 스톱워치";
     modeB.onclick = () => {
       tile.countMode = up ? "down" : "up";
@@ -1424,7 +1446,7 @@
     nm.type = "text"; nm.value = tile.name;
     const modeB = document.createElement("button");
     modeB.type = "button"; modeB.className = "mini-btn";
-    modeB.textContent = tile.groupMode === "seq" ? "🔀 순차" : "⚡ 동시";
+    modeB.textContent = tile.groupMode === "seq" ? "순차" : "동시";
     modeB.title = tile.groupMode === "seq" ? "지금 순차 · 누르면 동시" : "지금 동시 · 누르면 순차";
     modeB.onclick = () => {
       tile.groupMode = tile.groupMode === "seq" ? "par" : "seq";
@@ -1436,7 +1458,7 @@
     };
     const mM = document.createElement("button");
     mM.type = "button"; mM.className = "mini-btn";
-    mM.textContent = mUp ? "그룹 ⏱ 스톱워치" : "그룹 ⏳ 카운트다운";
+    mM.textContent = mUp ? "그룹 스톱워치" : "그룹 카운트다운";
     mM.title = mUp ? "그룹 전체는 지금 스톱워치 · 누르면 카운트다운" : "그룹 전체는 지금 카운트다운 · 누르면 스톱워치";
     mM.onclick = () => {
       tile.masterCountMode = mUp ? "down" : "up";
@@ -1505,7 +1527,7 @@
     nm.type = "text"; nm.value = sub.name;
     const modeB = document.createElement("button");
     modeB.type = "button"; modeB.className = "mini-btn";
-    modeB.textContent = up ? "⏱ 스톱워치" : "⏳ 카운트다운";
+    modeB.textContent = up ? "스톱워치" : "카운트다운";
     modeB.title = up ? "지금 스톱워치 · 누르면 카운트다운" : "지금 카운트다운 · 누르면 스톱워치";
     modeB.onclick = () => {
       sub.countMode = up ? "down" : "up";
@@ -1714,8 +1736,8 @@
       masterCountMode: "down",
       durationMs: 10 * 60 * 1000,
       subs: [
-        { id: "s1_" + Date.now().toString(36), name: "1단계", countMode: "down", durationMs: 5 * 60 * 1000 },
-        { id: "s2_" + Date.now().toString(36), name: "2단계", countMode: "down", durationMs: 5 * 60 * 1000 }
+        { id: "s1_" + Date.now().toString(36), name: "항목 1", countMode: "down", durationMs: 5 * 60 * 1000 },
+        { id: "s2_" + Date.now().toString(36), name: "항목 2", countMode: "down", durationMs: 5 * 60 * 1000 }
       ]
     };
     board.tiles.push(g);
