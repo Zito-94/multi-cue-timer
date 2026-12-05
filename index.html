@@ -350,8 +350,8 @@
   .sub-top {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    justify-content: flex-start;
+    gap: 10px;
     cursor: pointer;
   }
   .sub-title-wrap {
@@ -359,7 +359,7 @@
     align-items: center;
     gap: 6px;
     min-width: 0;
-    flex: 1;
+    flex: 0 1 auto;
   }
   .sub-num {
     width: 20px;
@@ -379,8 +379,9 @@
     color: #fff;
   }
   .sub-name {
-    font-size: 13px;
+    font-size: 15px;
     font-weight: 700;
+    min-width: 0;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -388,11 +389,92 @@
   .sub-digits {
     font-family: var(--mono);
     font-variant-numeric: tabular-nums;
-    font-size: 17px;
+    font-size: 20px;
     font-weight: 800;
+    letter-spacing: -0.02em;
     flex-shrink: 0;
   }
   .sub-digits.over { color: var(--c-rose); }
+
+  /* 시간 설정 다이얼 (iOS 스타일 드럼 휠) */
+  .dial-row {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    justify-content: flex-start;
+  }
+  .dial-col {
+    flex: 0 1 78px;
+    min-width: 54px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+  }
+  .dial-label {
+    font-size: 10px;
+    font-weight: 800;
+    color: var(--text-dim);
+    letter-spacing: 0.04em;
+  }
+  .dial {
+    --dial-item-h: 32px;
+    position: relative;
+    width: 100%;
+    height: calc(var(--dial-item-h) * 5);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+    overflow: hidden;
+  }
+  .dial-band {
+    position: absolute;
+    left: 3px;
+    right: 3px;
+    top: calc(var(--dial-item-h) * 2);
+    height: var(--dial-item-h);
+    border-radius: 8px;
+    background: rgba(128, 134, 148, 0.14);
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    pointer-events: none;
+  }
+  .dial-scroll {
+    position: relative;
+    height: 100%;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scroll-snap-type: y mandatory;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: calc(var(--dial-item-h) * 2) 0;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 30%, #000 70%, transparent 100%);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 30%, #000 70%, transparent 100%);
+    outline: none;
+  }
+  .dial-scroll::-webkit-scrollbar { display: none; }
+  .dial-item {
+    height: var(--dial-item-h);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    scroll-snap-align: center;
+    scroll-snap-stop: always;
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text-dim);
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .dial-item.sel {
+    color: var(--text);
+    font-weight: 800;
+    font-size: 17px;
+  }
 
   /* Inline Editor */
   .editor {
@@ -408,7 +490,7 @@
     align-items: center;
     flex-wrap: wrap;
   }
-  input[type="text"], input[type="number"] {
+  input[type="text"] {
     border: 1px solid var(--border);
     background: var(--surface);
     color: var(--text);
@@ -419,7 +501,6 @@
     min-width: 0;
   }
   input[type="text"] { flex: 1; min-width: 100px; }
-  input[type="number"] { width: 58px; font-family: var(--mono); text-align: center; }
   .color-row {
     display: flex;
     gap: 6px;
@@ -538,7 +619,7 @@
   </div>
 
   <div class="add-bar">
-    <button id="addGroupBtn" class="chip-btn" type="button">+ 전체·하위 그룹 추가</button>
+    <button id="addGroupBtn" class="chip-btn" type="button">+ 그룹·항목 추가</button>
     <button id="addSingleBtn" class="chip-btn" type="button">+ 단독 타일 추가</button>
     <button id="stopBoardBtn" class="chip-btn" type="button">■ 보드 전체 정지</button>
     <button id="shareBoardBtn" class="chip-btn" type="button">📤 보드 공유</button>
@@ -814,7 +895,7 @@
   function advanceGroupSeq(tile, rt, now) {
     if (tile.groupMode !== "seq" || !rt.masterRunning) return false;
     const cur = tile.subs[rt.seqIndex];
-    // 스톱워치 하위는 0에 도달하지 않으므로 ⏭ 다음으로만 넘어간다
+    // 스톱워치 항목은 0에 도달하지 않으므로 ⏭ 다음으로만 넘어간다
     if (!cur || countModeOf(cur) !== "down") return false;
     if (rt.seqEndAt === null) return false;
     let changed = false;
@@ -941,7 +1022,7 @@
       title.textContent = "아직 타이머가 없어요";
       const desc = document.createElement("p");
       desc.className = "empty-desc";
-      desc.textContent = "위 버튼으로 전체·하위 그룹이나 단독 타이머를 추가해 보세요";
+      desc.textContent = "위 버튼으로 그룹·항목이나 단독 타이머를 추가해 보세요";
       hint.append(icon, title, desc);
       tileGrid.appendChild(hint);
       return;
@@ -1165,6 +1246,106 @@
     }
   }
 
+  const DIAL_ITEM_H = 32;
+
+  // iOS 스타일 드럼 휠 다이얼: 정해진 범위(예: 분 0~180) 안에서만 스크롤되고,
+  // 가운데 밴드에 놓인 값이 선택값이 된다. 항목을 누르면 그 값으로 부드럽게 이동한다.
+  function createDial(opts) {
+    const min = opts.min || 0;
+    const max = opts.max;
+    const pad = !!opts.pad;
+    const start = Math.min(max, Math.max(min, opts.value || 0));
+
+    const col = document.createElement("div");
+    col.className = "dial-col";
+    const label = document.createElement("div");
+    label.className = "dial-label";
+    label.textContent = opts.label || "";
+    const dial = document.createElement("div");
+    dial.className = "dial";
+    const scroller = document.createElement("div");
+    scroller.className = "dial-scroll";
+    scroller.tabIndex = 0;
+    scroller.setAttribute("role", "listbox");
+    scroller.setAttribute("aria-label", opts.label || "");
+    const band = document.createElement("div");
+    band.className = "dial-band";
+
+    const items = [];
+    for (let v = min; v <= max; v++) {
+      const item = document.createElement("div");
+      item.className = "dial-item";
+      item.dataset.v = String(v);
+      item.textContent = pad ? String(v).padStart(2, "0") : String(v);
+      item.onclick = (e) => { e.stopPropagation(); scrollToValue(v, true); };
+      scroller.appendChild(item);
+      items.push(item);
+    }
+    dial.append(scroller, band);
+    col.append(label, dial);
+
+    let current = start;
+    let lastIdx = -1;
+
+    function paint(idx) {
+      if (idx === lastIdx) return;
+      lastIdx = idx;
+      items.forEach((it, i) => it.classList.toggle("sel", i === idx));
+    }
+    function indexAtScroll() {
+      const i = Math.round(scroller.scrollTop / DIAL_ITEM_H);
+      return Math.max(0, Math.min(max - min, i));
+    }
+    function scrollToValue(v, smooth) {
+      const val = Math.min(max, Math.max(min, v));
+      const top = (val - min) * DIAL_ITEM_H;
+      try { scroller.scrollTo({ top, behavior: smooth ? "smooth" : "auto" }); }
+      catch { scroller.scrollTop = top; }
+      current = val;
+      paint(val - min);
+    }
+
+    scroller.addEventListener("scroll", () => {
+      const idx = indexAtScroll();
+      current = min + idx;
+      paint(idx);
+    }, { passive: true });
+
+    scroller.addEventListener("keydown", (e) => {
+      const step = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1
+        : e.key === "PageUp" ? -5 : e.key === "PageDown" ? 5
+        : e.key === "Home" ? -999 : e.key === "End" ? 999 : 0;
+      if (!step) return;
+      e.preventDefault();
+      scrollToValue(current + step, true);
+    });
+
+    requestAnimationFrame(() => {
+      scroller.scrollTop = (start - min) * DIAL_ITEM_H;
+      paint(start - min);
+    });
+
+    return { col, getValue: () => current };
+  }
+
+  // 분(0~180)·초(00~59) 다이얼 두 개를 한 줄로 묶어 준다 (스톱워치 모드에서는 쓰지 않음)
+  function buildTimeDials(durationMs) {
+    const totalSec = Math.max(0, Math.round((durationMs || 0) / 1000));
+    const maxMin = 180;
+    let m0 = Math.floor(totalSec / 60);
+    let s0 = totalSec % 60;
+    if (m0 > maxMin) { m0 = maxMin; s0 = 0; }
+    const row = document.createElement("div");
+    row.className = "dial-row";
+    const md = createDial({ max: maxMin, value: m0, label: "분" });
+    const sd = createDial({ max: 59, value: s0, pad: true, label: "초" });
+    row.append(md.col, sd.col);
+    return {
+      row,
+      getMs: () => Math.max(1000, (md.getValue() * 60 + sd.getValue()) * 1000)
+    };
+  }
+
   function buildSingleEditor(tile) {
     const ed = document.createElement("div");
     ed.className = "editor";
@@ -1178,35 +1359,30 @@
     const modeB = document.createElement("button");
     modeB.type = "button";
     modeB.className = "mini-btn";
-    modeB.textContent = "⏳ 카운트다운 ↔ ⏱ 스톱워치";
-    modeB.title = up ? "지금은 스톱워치" : "지금은 카운트다운";
+    modeB.textContent = up ? "⏱ 스톱워치" : "⏳ 카운트다운";
+    modeB.title = up ? "지금 스톱워치 · 누르면 카운트다운" : "지금 카운트다운 · 누르면 스톱워치";
     modeB.onclick = () => {
       tile.countMode = up ? "down" : "up";
       saveBoard(board);
       resetSingle(tile.id);
     };
     r1.append(nm, modeB);
+    ed.appendChild(r1);
 
     const r2 = document.createElement("div");
     r2.className = "ed-row";
     if (!up) {
-      const mIn = document.createElement("input");
-      mIn.type = "number"; mIn.min = 0; mIn.max = 999;
-      mIn.value = Math.floor(tile.durationMs / 60000);
-      const sIn = document.createElement("input");
-      sIn.type = "number"; sIn.min = 0; sIn.max = 59;
-      sIn.value = Math.floor((tile.durationMs % 60000) / 1000);
+      const dials = buildTimeDials(tile.durationMs);
+      ed.appendChild(dials.row);
       const saveB = document.createElement("button");
       saveB.type = "button"; saveB.className = "mini-btn"; saveB.textContent = "저장";
       saveB.onclick = () => {
         tile.name = nm.value.trim() || tile.name;
-        const m = Math.max(0, parseInt(mIn.value || "0", 10));
-        const sc = Math.max(0, Math.min(59, parseInt(sIn.value || "0", 10)));
-        tile.durationMs = Math.max(1000, (m * 60 + sc) * 1000);
+        tile.durationMs = dials.getMs();
         saveBoard(board);
         resetSingle(tile.id);
       };
-      r2.append(mIn, document.createTextNode("분"), sIn, document.createTextNode("초"), saveB);
+      r2.appendChild(saveB);
     } else {
       const saveNm = document.createElement("button");
       saveNm.type = "button"; saveNm.className = "mini-btn"; saveNm.textContent = "이름 저장";
@@ -1226,7 +1402,7 @@
     };
     r2.appendChild(delB);
 
-    ed.append(r1, r2, makeColorRow(tile.color, (ck) => {
+    ed.append(r2, makeColorRow(tile.color, (ck) => {
       tile.color = ck; saveBoard(board); renderTiles();
     }));
     return ed;
@@ -1243,7 +1419,8 @@
     nm.type = "text"; nm.value = tile.name;
     const modeB = document.createElement("button");
     modeB.type = "button"; modeB.className = "mini-btn";
-    modeB.textContent = tile.groupMode === "seq" ? "순차 → 동시로 전환" : "동시 → 순차로 전환";
+    modeB.textContent = tile.groupMode === "seq" ? "🔀 순차" : "⚡ 동시";
+    modeB.title = tile.groupMode === "seq" ? "지금 순차 · 누르면 동시" : "지금 동시 · 누르면 순차";
     modeB.onclick = () => {
       tile.groupMode = tile.groupMode === "seq" ? "par" : "seq";
       if (tile.groupMode === "par" && tile.durationMs < 1000) {
@@ -1254,35 +1431,30 @@
     };
     const mM = document.createElement("button");
     mM.type = "button"; mM.className = "mini-btn";
-    mM.textContent = "상위 ⏳ 카운트다운 ↔ ⏱ 스톱워치";
-    mM.title = mUp ? "상위 타이머는 지금 스톱워치" : "상위 타이머는 지금 카운트다운";
+    mM.textContent = mUp ? "그룹 ⏱ 스톱워치" : "그룹 ⏳ 카운트다운";
+    mM.title = mUp ? "그룹 전체는 지금 스톱워치 · 누르면 카운트다운" : "그룹 전체는 지금 카운트다운 · 누르면 스톱워치";
     mM.onclick = () => {
       tile.masterCountMode = mUp ? "down" : "up";
       saveBoard(board);
       resetGroup(tile.id);
     };
     r1.append(nm, mM, modeB);
+    ed.appendChild(r1);
 
     const r2 = document.createElement("div");
     r2.className = "ed-row";
     if (tile.groupMode === "par" && !mUp) {
-      const mIn = document.createElement("input");
-      mIn.type = "number"; mIn.min = 0; mIn.max = 999;
-      mIn.value = Math.floor(tile.durationMs / 60000);
-      const sIn = document.createElement("input");
-      sIn.type = "number"; sIn.min = 0; sIn.max = 59;
-      sIn.value = Math.floor((tile.durationMs % 60000) / 1000);
+      const dials = buildTimeDials(tile.durationMs);
+      ed.appendChild(dials.row);
       const saveB = document.createElement("button");
       saveB.type = "button"; saveB.className = "mini-btn"; saveB.textContent = "전체 저장";
       saveB.onclick = () => {
         tile.name = nm.value.trim() || tile.name;
-        const m = Math.max(0, parseInt(mIn.value || "0", 10));
-        const sc = Math.max(0, Math.min(59, parseInt(sIn.value || "0", 10)));
-        tile.durationMs = Math.max(1000, (m * 60 + sc) * 1000);
+        tile.durationMs = dials.getMs();
         saveBoard(board);
         resetGroup(tile.id);
       };
-      r2.append(document.createTextNode("전체:"), mIn, document.createTextNode("분"), sIn, document.createTextNode("초"), saveB);
+      r2.appendChild(saveB);
     } else {
       const saveNm = document.createElement("button");
       saveNm.type = "button"; saveNm.className = "mini-btn"; saveNm.textContent = "이름 저장";
@@ -1291,9 +1463,9 @@
     }
 
     const addSub = document.createElement("button");
-    addSub.type = "button"; addSub.className = "mini-btn"; addSub.textContent = "+ 하위 추가";
+    addSub.type = "button"; addSub.className = "mini-btn"; addSub.textContent = "+ 항목 추가";
     addSub.onclick = () => {
-      tile.subs.push({ id: "s_" + Date.now().toString(36), name: `하위 ${tile.subs.length + 1}`, countMode: "down", durationMs: 5 * 60 * 1000 });
+      tile.subs.push({ id: "s_" + Date.now().toString(36), name: `항목 ${tile.subs.length + 1}`, countMode: "down", durationMs: 5 * 60 * 1000 });
       saveBoard(board);
       resetGroup(tile.id);
     };
@@ -1311,7 +1483,7 @@
     };
     r2.append(addSub, delG);
 
-    ed.append(r1, r2, makeColorRow(tile.color, (ck) => {
+    ed.append(r2, makeColorRow(tile.color, (ck) => {
       tile.color = ck; saveBoard(board); renderTiles();
     }));
     return ed;
@@ -1321,48 +1493,41 @@
     const ed = document.createElement("div");
     ed.className = "editor";
     const up = countModeOf(sub) === "up";
-    const r = document.createElement("div");
-    r.className = "ed-row";
+
+    const r1 = document.createElement("div");
+    r1.className = "ed-row";
     const nm = document.createElement("input");
     nm.type = "text"; nm.value = sub.name;
     const modeB = document.createElement("button");
     modeB.type = "button"; modeB.className = "mini-btn";
-    modeB.textContent = "⏳ 카운트다운 ↔ ⏱ 스톱워치";
-    modeB.title = up ? "지금은 스톱워치" : "지금은 카운트다운";
+    modeB.textContent = up ? "⏱ 스톱워치" : "⏳ 카운트다운";
+    modeB.title = up ? "지금 스톱워치 · 누르면 카운트다운" : "지금 카운트다운 · 누르면 스톱워치";
     modeB.onclick = () => {
       sub.countMode = up ? "down" : "up";
       saveBoard(board);
       resetGroup(tile.id);
     };
-    r.append(nm, modeB);
+    r1.append(nm, modeB);
+    ed.appendChild(r1);
+
+    let dials = null;
     if (!up) {
-      const mIn = document.createElement("input");
-      mIn.type = "number"; mIn.min = 0; mIn.max = 999;
-      mIn.value = Math.floor(sub.durationMs / 60000);
-      const sIn = document.createElement("input");
-      sIn.type = "number"; sIn.min = 0; sIn.max = 59;
-      sIn.value = Math.floor((sub.durationMs % 60000) / 1000);
-      const sv = document.createElement("button");
-      sv.type = "button"; sv.className = "mini-btn"; sv.textContent = "저장";
-      sv.onclick = () => {
-        sub.name = nm.value.trim() || sub.name;
-        const m = Math.max(0, parseInt(mIn.value || "0", 10));
-        const sc = Math.max(0, Math.min(59, parseInt(sIn.value || "0", 10)));
-        sub.durationMs = Math.max(1000, (m * 60 + sc) * 1000);
-        saveBoard(board);
-        resetGroup(tile.id);
-      };
-      r.append(mIn, document.createTextNode("분"), sIn, document.createTextNode("초"), sv);
-    } else {
-      const sv = document.createElement("button");
-      sv.type = "button"; sv.className = "mini-btn"; sv.textContent = "저장";
-      sv.onclick = () => {
-        sub.name = nm.value.trim() || sub.name;
-        saveBoard(board);
-        resetGroup(tile.id);
-      };
-      r.appendChild(sv);
+      dials = buildTimeDials(sub.durationMs);
+      ed.appendChild(dials.row);
     }
+
+    const r2 = document.createElement("div");
+    r2.className = "ed-row";
+    const sv = document.createElement("button");
+    sv.type = "button"; sv.className = "mini-btn"; sv.textContent = "저장";
+    sv.onclick = () => {
+      sub.name = nm.value.trim() || sub.name;
+      if (dials) sub.durationMs = dials.getMs();
+      saveBoard(board);
+      resetGroup(tile.id);
+    };
+    r2.appendChild(sv);
+
     const key = tile.id + ":" + sub.id;
     const dl = document.createElement("button");
     dl.type = "button"; dl.className = "mini-btn danger";
@@ -1374,8 +1539,8 @@
       saveBoard(board);
       resetGroup(tile.id);
     };
-    r.appendChild(dl);
-    ed.appendChild(r);
+    r2.appendChild(dl);
+    ed.appendChild(r2);
     return ed;
   }
 
@@ -1867,7 +2032,7 @@
         .filter(s => s && typeof s === "object")
         .map((s, i) => ({
           id: "x" + i,
-          name: (typeof s.name === "string" ? s.name.trim().slice(0, 60) : "") || `하위 ${i + 1}`,
+          name: (typeof s.name === "string" ? s.name.trim().slice(0, 60) : "") || `항목 ${i + 1}`,
           countMode: mode(s.countMode),
           durationMs: clampDur(s.durationMs, 5 * 60 * 1000)
         }));
