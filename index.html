@@ -1,0 +1,1343 @@
+<!DOCTYPE html>
+<html lang="ko" data-wide>
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>멀티 큐 타이머</title>
+<link rel="manifest" href="manifest.json" />
+<meta name="theme-color" content="#0b0e14" />
+<meta name="description" content="공연 스태프를 위한 멀티 큐 타이머. 보드별로 여러 타이머를 순차·동시로 돌리고 오프라인에서도 그대로 사용." />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="멀티 큐 타이머" />
+<link rel="apple-touch-icon" href="icon-192.png" />
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
+<style>
+  :root {
+    --bg: #f3f4f6;
+    --surface: #ffffff;
+    --surface-2: #e9ecf1;
+    --border: #d8dde6;
+    --text: #111827;
+    --text-dim: #6b7280;
+    --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --sans: "Pretendard", -apple-system, BlinkMacSystemFont, sans-serif;
+    --c-amber: #d97706;
+    --c-emerald: #059669;
+    --c-blue: #2563eb;
+    --c-rose: #e11d48;
+    --c-violet: #7c3aed;
+    --c-slate: #475569;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b0e14;
+      --surface: #151a24;
+      --surface-2: #1e2533;
+      --border: #2a3345;
+      --text: #f3f4f6;
+      --text-dim: #9ca3af;
+      --c-amber: #f59e0b;
+      --c-emerald: #10b981;
+      --c-blue: #3b82f6;
+      --c-rose: #f43f5e;
+      --c-violet: #8b5cf6;
+      --c-slate: #64748b;
+    }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    min-height: 100%;
+    overflow-x: hidden;
+  }
+  body {
+    padding: max(12px, env(safe-area-inset-top)) 12px calc(26px + env(safe-area-inset-bottom));
+  }
+  .wrap {
+    max-width: 980px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  /* Top Bar */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .live-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--text-dim);
+    flex-shrink: 0;
+  }
+  .live-dot.on {
+    background: var(--c-emerald);
+    box-shadow: 0 0 8px var(--c-emerald);
+  }
+  .brand-title {
+    font-size: 16px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .top-actions {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .chip-btn {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    border-radius: 10px;
+    padding: 7px 10px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: var(--sans);
+  }
+  .chip-btn.on {
+    border-color: var(--c-amber);
+    color: var(--c-amber);
+  }
+
+  /* Board Tabs */
+  .board-strip {
+    display: flex;
+    gap: 7px;
+    overflow-x: auto;
+    min-width: 0;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+  .board-strip::-webkit-scrollbar { display: none; }
+  .board-tab {
+    flex-shrink: 0;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-dim);
+    border-radius: 999px;
+    padding: 7px 13px;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: var(--sans);
+  }
+  .board-tab.active {
+    background: var(--text);
+    color: var(--bg);
+    border-color: var(--text);
+  }
+
+  /* Add Bar */
+  .add-bar {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .add-bar .chip-btn {
+    flex: 1;
+    min-width: 110px;
+    padding: 9px 10px;
+    text-align: center;
+  }
+
+  /* MultiTimer Grid */
+  .tile-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (min-width: 720px) {
+    .tile-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+  }
+
+  /* Tile Base */
+  .tile {
+    --tile-c: var(--c-blue);
+    position: relative;
+    background: var(--surface);
+    border: 1.5px solid var(--border);
+    border-radius: 16px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    overflow: hidden;
+    user-select: none;
+    transition: border-color 0.15s, transform 0.08s;
+  }
+  .tile.running {
+    border-color: var(--tile-c);
+    box-shadow: 0 0 0 1px var(--tile-c);
+  }
+  .tile.over {
+    border-color: var(--c-rose);
+    box-shadow: 0 0 0 1px var(--c-rose);
+  }
+  .tile.flash {
+    animation: tileflash 0.6s ease-out 2;
+  }
+  @keyframes tileflash {
+    0%, 100% { filter: brightness(1); }
+    45% { filter: brightness(1.35); }
+  }
+
+  .tile-tap {
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .tile-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .tile-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--tile-c);
+    flex-shrink: 0;
+  }
+  .tile-name {
+    font-size: 13px;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1;
+    min-width: 0;
+  }
+  .tile-state {
+    font-size: 10px;
+    font-weight: 800;
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: var(--surface-2);
+    color: var(--text-dim);
+    flex-shrink: 0;
+  }
+  .tile.running .tile-state {
+    background: var(--tile-c);
+    color: #fff;
+  }
+  .tile.over .tile-state {
+    background: var(--c-rose);
+    color: #fff;
+  }
+  .tile-digits {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    font-size: clamp(24px, 6.2vw, 32px);
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+  }
+  .tile.over .tile-digits { color: var(--c-rose); }
+  .tile-bar {
+    height: 5px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    overflow: hidden;
+  }
+  .tile-bar > div {
+    height: 100%;
+    background: var(--tile-c);
+    transition: width 0.25s linear;
+  }
+  .tile.over .tile-bar > div { background: var(--c-rose); }
+
+  .tile-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .mini-btn {
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 4px 8px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: var(--sans);
+  }
+  .mini-btn.danger { color: var(--c-rose); }
+
+  /* Group Tile (Parent + Children) */
+  .group-tile {
+    grid-column: 1 / -1;
+    padding: 14px;
+    gap: 10px;
+  }
+  .group-head-tap {
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--surface-2);
+  }
+  .group-head-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .group-digits {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    font-size: clamp(32px, 8vw, 44px);
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    line-height: 1.05;
+  }
+  .group-tile.over .group-digits { color: var(--c-rose); }
+  .group-sub-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 7px;
+  }
+  @media (min-width: 640px) {
+    .group-sub-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  .sub-tile {
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    border-radius: 12px;
+    padding: 9px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+  .sub-tile.active {
+    border-color: var(--tile-c);
+    box-shadow: inset 0 0 0 1px var(--tile-c);
+  }
+  .sub-tile.done { opacity: 0.55; }
+  .sub-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+  }
+  .sub-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex: 1;
+  }
+  .sub-num {
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--text-dim);
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+  .sub-tile.active .sub-num {
+    background: var(--tile-c);
+    color: #fff;
+  }
+  .sub-name {
+    font-size: 13px;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sub-digits {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 17px;
+    font-weight: 800;
+    flex-shrink: 0;
+  }
+  .sub-digits.over { color: var(--c-rose); }
+
+  /* Inline Editor */
+  .editor {
+    border-top: 1px dashed var(--border);
+    padding-top: 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .ed-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  input[type="text"], input[type="number"] {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 6px 8px;
+    font-size: 13px;
+    font-family: var(--sans);
+    min-width: 0;
+  }
+  input[type="text"] { flex: 1; min-width: 100px; }
+  input[type="number"] { width: 58px; font-family: var(--mono); text-align: center; }
+  .color-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .swatch {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    cursor: pointer;
+    padding: 0;
+  }
+  .swatch.picked { border-color: var(--text); transform: scale(1.1); }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <div class="brand">
+      <span id="liveDot" class="live-dot"></span>
+      <span class="brand-title">멀티 큐 타이머</span>
+    </div>
+    <div class="top-actions">
+      <button id="soundBtn" class="chip-btn on" type="button">🔔 알림음</button>
+      <button id="editBtn" class="chip-btn" type="button">✏️ 편집</button>
+    </div>
+  </div>
+
+  <div id="boardStrip" class="board-strip"></div>
+
+  <div class="add-bar">
+    <button id="addGroupBtn" class="chip-btn" type="button">+ 전체·하위 그룹 추가</button>
+    <button id="addSingleBtn" class="chip-btn" type="button">+ 단독 타일 추가</button>
+    <button id="stopBoardBtn" class="chip-btn" type="button">■ 보드 전체 정지</button>
+  </div>
+
+  <div id="tileGrid" class="tile-grid"></div>
+</div>
+
+<script>
+(() => {
+  const PREFIX = "mt_v1_";
+  const COLORS = {
+    amber: "var(--c-amber)",
+    emerald: "var(--c-emerald)",
+    blue: "var(--c-blue)",
+    rose: "var(--c-rose)",
+    violet: "var(--c-violet)",
+    slate: "var(--c-slate)"
+  };
+  const COLOR_KEYS = Object.keys(COLORS);
+
+  const DEFAULT_BOARDS = [
+    {
+      id: "b_rehearsal",
+      name: "🎤 리허설",
+      tiles: [
+        {
+          id: "g_main",
+          kind: "group",
+          name: "전체 리허설 (누르면 하위 같이 시작)",
+          color: "amber",
+          groupMode: "seq",
+          durationMs: 30 * 60 * 1000,
+          subs: [
+            { id: "q1", name: "오프닝 · 암전", durationMs: 3 * 60 * 1000 },
+            { id: "q2", name: "사운드 체크", durationMs: 10 * 60 * 1000 },
+            { id: "q3", name: "본 곡 런스루", durationMs: 12 * 60 * 1000 },
+            { id: "q4", name: "전환 · 정리", durationMs: 5 * 60 * 1000 }
+          ]
+        },
+        { id: "t_mic", kind: "single", name: "마이크 배터리", color: "blue", durationMs: 15 * 60 * 1000 },
+        { id: "t_break", kind: "single", name: "쉬는 시간", color: "emerald", durationMs: 10 * 60 * 1000 }
+      ]
+    },
+    {
+      id: "b_setup",
+      name: "🔧 현장 셋업",
+      tiles: [
+        {
+          id: "g_setup",
+          kind: "group",
+          name: "동시 셋업 그룹 (전체 누르면 동시 시작)",
+          color: "emerald",
+          groupMode: "par",
+          durationMs: 45 * 60 * 1000,
+          subs: [
+            { id: "s1", name: "조명 패치 · 포커싱", durationMs: 25 * 60 * 1000 },
+            { id: "s2", name: "음향 라인체크", durationMs: 20 * 60 * 1000 },
+            { id: "s3", name: "백스테이지 동선", durationMs: 15 * 60 * 1000 }
+          ]
+        },
+        { id: "t_truck", kind: "single", name: "화물 하역 도크", color: "rose", durationMs: 20 * 60 * 1000 },
+        { id: "t_safety", kind: "single", name: "안전 점검", color: "violet", durationMs: 10 * 60 * 1000 }
+      ]
+    }
+  ];
+
+  function lsGet(k, fb) {
+    try { const r = localStorage.getItem(PREFIX + k); return r ? JSON.parse(r) : fb; } catch { return fb; }
+  }
+  function lsSet(k, v) {
+    try { localStorage.setItem(PREFIX + k, JSON.stringify(v)); } catch {}
+  }
+  function lsDel(k) {
+    try { localStorage.removeItem(PREFIX + k); } catch {}
+  }
+
+  let boardIds = lsGet("board_ids", null);
+  let activeBoardId = lsGet("active_board", null);
+  let soundOn = lsGet("sound_on", true);
+  let editMode = false;
+  let confirmDelTileId = null;
+  let confirmDelSubKey = null;
+
+  if (!Array.isArray(boardIds) || boardIds.length === 0) {
+    boardIds = DEFAULT_BOARDS.map(b => b.id);
+    activeBoardId = boardIds[0];
+  }
+
+  function loadBoard(id) {
+    const saved = lsGet("board_" + id, null);
+    if (saved) return saved;
+    const def = DEFAULT_BOARDS.find(b => b.id === id);
+    return def ? JSON.parse(JSON.stringify(def)) : null;
+  }
+  function saveBoard(b) { lsSet("board_" + b.id, b); }
+
+  function defaultTileRt(tile) {
+    if (tile.kind === "single") {
+      return { remainingMs: tile.durationMs, running: false, endAt: null };
+    }
+    const subSum = tile.subs.reduce((a, s) => a + s.durationMs, 0);
+    return {
+      masterRemainingMs: tile.groupMode === "seq" ? subSum : tile.durationMs,
+      masterRunning: false,
+      masterEndAt: null,
+      seqIndex: 0,
+      seqRemainingMs: tile.subs[0] ? tile.subs[0].durationMs : 0,
+      seqEndAt: null,
+      parSubs: Object.fromEntries(tile.subs.map(s => [s.id, { remainingMs: s.durationMs, running: false, endAt: null }]))
+    };
+  }
+
+  function loadTileRt(tile) {
+    const rt = lsGet("rt_" + tile.id, null);
+    if (!rt) return defaultTileRt(tile);
+    if (tile.kind === "group") {
+      if (!rt.parSubs) rt.parSubs = {};
+      for (const s of tile.subs) {
+        if (!rt.parSubs[s.id]) rt.parSubs[s.id] = { remainingMs: s.durationMs, running: false, endAt: null };
+      }
+    }
+    return rt;
+  }
+  function saveTileRt(id, rt) { lsSet("rt_" + id, rt); }
+
+  let board = loadBoard(activeBoardId) || loadBoard(boardIds[0]);
+  if (!board) {
+    board = JSON.parse(JSON.stringify(DEFAULT_BOARDS[0]));
+    boardIds = [board.id];
+  }
+  activeBoardId = board.id;
+
+  let rts = {};
+  function reloadRts() {
+    rts = {};
+    for (const t of board.tiles) rts[t.id] = loadTileRt(t);
+  }
+  reloadRts();
+
+  function beep(freq = 880, dur = 0.14) {
+    if (!soundOn) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    try {
+      const ctx = new AC();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.16, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + dur);
+    } catch {}
+  }
+
+  function fmt(ms) {
+    const neg = ms < 0;
+    const abs = Math.abs(ms);
+    const totalSec = neg ? Math.floor(abs / 1000) : Math.ceil(abs / 1000);
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    const pad = n => String(n).padStart(2, "0");
+    return (neg ? "+" : "") + (h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`);
+  }
+
+  function advanceGroupSeq(tile, rt, now) {
+    if (tile.groupMode !== "seq" || !rt.masterRunning || rt.seqEndAt === null) return false;
+    let changed = false;
+    while (rt.masterRunning && rt.seqEndAt !== null && now >= rt.seqEndAt) {
+      const next = rt.seqIndex + 1;
+      if (next < tile.subs.length) {
+        const over = now - rt.seqEndAt;
+        rt.seqIndex = next;
+        rt.seqRemainingMs = tile.subs[next].durationMs - over;
+        rt.seqEndAt = now + rt.seqRemainingMs;
+        changed = true;
+        beep(988, 0.16);
+      } else {
+        rt.seqRemainingMs = rt.seqEndAt - now;
+        break;
+      }
+    }
+    return changed;
+  }
+
+  const liveDot = document.getElementById("liveDot");
+  const soundBtn = document.getElementById("soundBtn");
+  const editBtn = document.getElementById("editBtn");
+  const boardStrip = document.getElementById("boardStrip");
+  const tileGrid = document.getElementById("tileGrid");
+  const addGroupBtn = document.getElementById("addGroupBtn");
+  const addSingleBtn = document.getElementById("addSingleBtn");
+  const stopBoardBtn = document.getElementById("stopBoardBtn");
+
+  function renderBoards() {
+    boardStrip.innerHTML = "";
+    for (const id of boardIds) {
+      const b = loadBoard(id);
+      if (!b) continue;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "board-tab" + (id === activeBoardId ? " active" : "");
+      btn.textContent = b.name;
+      btn.onclick = () => {
+        activeBoardId = id;
+        lsSet("active_board", id);
+        board = loadBoard(id);
+        reloadRts();
+        confirmDelTileId = null;
+        confirmDelSubKey = null;
+        renderAll();
+      };
+      boardStrip.appendChild(btn);
+    }
+    const addB = document.createElement("button");
+    addB.type = "button";
+    addB.className = "board-tab";
+    addB.textContent = "+ 새 보드";
+    addB.onclick = () => {
+      const id = "b_" + Date.now().toString(36);
+      const nb = { id, name: `보드 ${boardIds.length + 1}`, tiles: [] };
+      boardIds.push(id);
+      lsSet("board_ids", boardIds);
+      saveBoard(nb);
+      activeBoardId = id;
+      lsSet("active_board", id);
+      board = nb;
+      reloadRts();
+      editMode = true;
+      renderAll();
+    };
+    boardStrip.appendChild(addB);
+  }
+
+  function makeColorRow(currentColor, onPick) {
+    const row = document.createElement("div");
+    row.className = "color-row";
+    for (const ck of COLOR_KEYS) {
+      const sw = document.createElement("button");
+      sw.type = "button";
+      sw.className = "swatch" + (currentColor === ck ? " picked" : "");
+      sw.style.background = COLORS[ck];
+      sw.onclick = (e) => { e.stopPropagation(); onPick(ck); };
+      row.appendChild(sw);
+    }
+    return row;
+  }
+
+  function renderTiles() {
+    const now = Date.now();
+    tileGrid.innerHTML = "";
+
+    for (const tile of board.tiles) {
+      const rt = rts[tile.id];
+      const el = document.createElement("div");
+      el.dataset.tileId = tile.id;
+      el.style.setProperty("--tile-c", COLORS[tile.color] || COLORS.blue);
+
+      if (tile.kind === "single") {
+        const rem = (rt.running && rt.endAt !== null) ? (rt.endAt - now) : rt.remainingMs;
+        el.className = "tile" + (rt.running ? " running" : "") + (rem < 0 ? " over" : "");
+
+        const tap = document.createElement("div");
+        tap.className = "tile-tap";
+        tap.onclick = () => toggleSingle(tile.id);
+
+        const top = document.createElement("div");
+        top.className = "tile-top";
+        const dot = document.createElement("span");
+        dot.className = "tile-dot";
+        const nm = document.createElement("span");
+        nm.className = "tile-name";
+        nm.textContent = tile.name;
+        const st = document.createElement("span");
+        st.className = "tile-state";
+        st.textContent = rem < 0 ? "초과" : rt.running ? "진행중" : "대기";
+        top.append(dot, nm, st);
+
+        const dig = document.createElement("div");
+        dig.className = "tile-digits";
+        dig.textContent = fmt(rem);
+
+        const bar = document.createElement("div");
+        bar.className = "tile-bar";
+        const fill = document.createElement("div");
+        fill.style.width = (tile.durationMs > 0 ? Math.max(0, Math.min(100, (rem / tile.durationMs) * 100)) : 0) + "%";
+        bar.appendChild(fill);
+
+        tap.append(top, dig, bar);
+        el.appendChild(tap);
+
+        const foot = document.createElement("div");
+        foot.className = "tile-foot";
+        const rst = document.createElement("button");
+        rst.type = "button";
+        rst.className = "mini-btn";
+        rst.textContent = "↺ 리셋";
+        rst.onclick = (e) => { e.stopPropagation(); resetSingle(tile.id); };
+
+        const plus1 = document.createElement("button");
+        plus1.type = "button";
+        plus1.className = "mini-btn";
+        plus1.textContent = "+1분";
+        plus1.onclick = (e) => { e.stopPropagation(); adjustSingle(tile.id, 60000); };
+
+        foot.append(rst, plus1);
+        el.appendChild(foot);
+
+        if (editMode) {
+          el.appendChild(buildSingleEditor(tile));
+        }
+      } else {
+        // GROUP TILE
+        const rem = (rt.masterRunning && rt.masterEndAt !== null) ? (rt.masterEndAt - now) : rt.masterRemainingMs;
+        const total = tile.groupMode === "seq" ? tile.subs.reduce((a, s) => a + s.durationMs, 0) : tile.durationMs;
+        el.className = "tile group-tile" + (rt.masterRunning ? " running" : "") + (rem < 0 ? " over" : "");
+
+        const headTap = document.createElement("div");
+        headTap.className = "group-head-tap";
+        headTap.onclick = () => toggleGroupMaster(tile.id);
+
+        const top = document.createElement("div");
+        top.className = "tile-top";
+        const dot = document.createElement("span");
+        dot.className = "tile-dot";
+        const nm = document.createElement("span");
+        nm.className = "tile-name";
+        nm.textContent = tile.name;
+        const modeChip = document.createElement("span");
+        modeChip.className = "tile-state";
+        modeChip.textContent = tile.groupMode === "seq" ? "순차" : "동시";
+        const st = document.createElement("span");
+        st.className = "tile-state";
+        st.textContent = rem < 0 ? "초과" : rt.masterRunning ? "전체 진행중" : "탭하여 전체 시작";
+        top.append(dot, nm, modeChip, st);
+
+        const midRow = document.createElement("div");
+        midRow.className = "group-head-row";
+        const dig = document.createElement("div");
+        dig.className = "group-digits";
+        dig.textContent = fmt(rem);
+
+        const headBtns = document.createElement("div");
+        headBtns.style.display = "flex";
+        headBtns.style.gap = "6px";
+        if (tile.groupMode === "seq") {
+          const nxt = document.createElement("button");
+          nxt.type = "button";
+          nxt.className = "mini-btn";
+          nxt.textContent = "⏭ 다음";
+          nxt.onclick = (e) => { e.stopPropagation(); nextGroupSeq(tile.id); };
+          headBtns.appendChild(nxt);
+        }
+        const rst = document.createElement("button");
+        rst.type = "button";
+        rst.className = "mini-btn";
+        rst.textContent = "↺ 리셋";
+        rst.onclick = (e) => { e.stopPropagation(); resetGroup(tile.id); };
+        headBtns.appendChild(rst);
+
+        midRow.append(dig, headBtns);
+
+        const bar = document.createElement("div");
+        bar.className = "tile-bar";
+        const fill = document.createElement("div");
+        fill.style.width = (total > 0 ? Math.max(0, Math.min(100, (rem / total) * 100)) : 0) + "%";
+        bar.appendChild(fill);
+
+        headTap.append(top, midRow, bar);
+        el.appendChild(headTap);
+
+        // Sub-timers grid
+        const subGrid = document.createElement("div");
+        subGrid.className = "group-sub-grid";
+        tile.subs.forEach((s, idx) => {
+          const subEl = document.createElement("div");
+          let sRem = s.durationMs;
+          let sRun = false;
+          let isDone = false;
+          if (tile.groupMode === "seq") {
+            if (idx < rt.seqIndex) { sRem = 0; isDone = true; }
+            else if (idx === rt.seqIndex) {
+              sRem = (rt.masterRunning && rt.seqEndAt !== null) ? (rt.seqEndAt - now) : rt.seqRemainingMs;
+              sRun = rt.masterRunning;
+            }
+          } else {
+            const stSub = rt.parSubs[s.id] || { remainingMs: s.durationMs, running: false, endAt: null };
+            sRun = stSub.running;
+            sRem = (stSub.running && stSub.endAt !== null) ? (stSub.endAt - now) : stSub.remainingMs;
+          }
+          subEl.className = "sub-tile" + ((sRun || (tile.groupMode === "seq" && idx === rt.seqIndex)) ? " active" : "") + (isDone ? " done" : "");
+
+          const sTop = document.createElement("div");
+          sTop.className = "sub-top";
+          sTop.onclick = () => {
+            if (tile.groupMode === "seq") jumpGroupSeq(tile.id, idx);
+            else toggleGroupParSub(tile.id, s.id);
+          };
+
+          const wrapL = document.createElement("div");
+          wrapL.className = "sub-title-wrap";
+          const num = document.createElement("span");
+          num.className = "sub-num";
+          num.textContent = String(idx + 1);
+          const sNm = document.createElement("span");
+          sNm.className = "sub-name";
+          sNm.textContent = s.name;
+          wrapL.append(num, sNm);
+
+          const sDig = document.createElement("span");
+          sDig.className = "sub-digits" + (sRem < 0 ? " over" : "");
+          sDig.textContent = fmt(sRem);
+
+          sTop.append(wrapL, sDig);
+          subEl.appendChild(sTop);
+
+          const sBar = document.createElement("div");
+          sBar.className = "tile-bar";
+          const sFill = document.createElement("div");
+          sFill.style.width = (s.durationMs > 0 ? Math.max(0, Math.min(100, (sRem / s.durationMs) * 100)) : 0) + "%";
+          sBar.appendChild(sFill);
+          subEl.appendChild(sBar);
+
+          if (editMode) {
+            subEl.appendChild(buildSubEditor(tile, s));
+          }
+          subGrid.appendChild(subEl);
+        });
+        el.appendChild(subGrid);
+
+        if (editMode) {
+          el.appendChild(buildGroupEditor(tile));
+        }
+      }
+
+      tileGrid.appendChild(el);
+    }
+  }
+
+  function buildSingleEditor(tile) {
+    const ed = document.createElement("div");
+    ed.className = "editor";
+    const r1 = document.createElement("div");
+    r1.className = "ed-row";
+    const nm = document.createElement("input");
+    nm.type = "text";
+    nm.value = tile.name;
+    r1.appendChild(nm);
+
+    const r2 = document.createElement("div");
+    r2.className = "ed-row";
+    const mIn = document.createElement("input");
+    mIn.type = "number"; mIn.min = 0; mIn.max = 999;
+    mIn.value = Math.floor(tile.durationMs / 60000);
+    const sIn = document.createElement("input");
+    sIn.type = "number"; sIn.min = 0; sIn.max = 59;
+    sIn.value = Math.floor((tile.durationMs % 60000) / 1000);
+    const saveB = document.createElement("button");
+    saveB.type = "button"; saveB.className = "mini-btn"; saveB.textContent = "저장";
+    saveB.onclick = () => {
+      tile.name = nm.value.trim() || tile.name;
+      const m = Math.max(0, parseInt(mIn.value || "0", 10));
+      const sc = Math.max(0, Math.min(59, parseInt(sIn.value || "0", 10)));
+      tile.durationMs = Math.max(1000, (m * 60 + sc) * 1000);
+      saveBoard(board);
+      resetSingle(tile.id);
+    };
+    const delB = document.createElement("button");
+    delB.type = "button"; delB.className = "mini-btn danger";
+    delB.textContent = confirmDelTileId === tile.id ? "삭제?" : "삭제";
+    delB.onclick = () => {
+      if (confirmDelTileId !== tile.id) { confirmDelTileId = tile.id; renderTiles(); return; }
+      board.tiles = board.tiles.filter(t => t.id !== tile.id);
+      lsDel("rt_" + tile.id);
+      saveBoard(board);
+      reloadRts();
+      renderTiles();
+    };
+    r2.append(mIn, document.createTextNode("분"), sIn, document.createTextNode("초"), saveB, delB);
+
+    ed.append(r1, r2, makeColorRow(tile.color, (ck) => {
+      tile.color = ck; saveBoard(board); renderTiles();
+    }));
+    return ed;
+  }
+
+  function buildGroupEditor(tile) {
+    const ed = document.createElement("div");
+    ed.className = "editor";
+    const r1 = document.createElement("div");
+    r1.className = "ed-row";
+    const nm = document.createElement("input");
+    nm.type = "text"; nm.value = tile.name;
+    const modeB = document.createElement("button");
+    modeB.type = "button"; modeB.className = "mini-btn";
+    modeB.textContent = tile.groupMode === "seq" ? "순차 → 동시로 전환" : "동시 → 순차로 전환";
+    modeB.onclick = () => {
+      tile.groupMode = tile.groupMode === "seq" ? "par" : "seq";
+      if (tile.groupMode === "par" && tile.durationMs < 1000) {
+        tile.durationMs = tile.subs.reduce((a, s) => a + s.durationMs, 0) || 600000;
+      }
+      saveBoard(board);
+      resetGroup(tile.id);
+    };
+    r1.append(nm, modeB);
+
+    const r2 = document.createElement("div");
+    r2.className = "ed-row";
+    if (tile.groupMode === "par") {
+      const mIn = document.createElement("input");
+      mIn.type = "number"; mIn.min = 0; mIn.max = 999;
+      mIn.value = Math.floor(tile.durationMs / 60000);
+      const sIn = document.createElement("input");
+      sIn.type = "number"; sIn.min = 0; sIn.max = 59;
+      sIn.value = Math.floor((tile.durationMs % 60000) / 1000);
+      const saveB = document.createElement("button");
+      saveB.type = "button"; saveB.className = "mini-btn"; saveB.textContent = "전체 저장";
+      saveB.onclick = () => {
+        tile.name = nm.value.trim() || tile.name;
+        const m = Math.max(0, parseInt(mIn.value || "0", 10));
+        const sc = Math.max(0, Math.min(59, parseInt(sIn.value || "0", 10)));
+        tile.durationMs = Math.max(1000, (m * 60 + sc) * 1000);
+        saveBoard(board);
+        resetGroup(tile.id);
+      };
+      r2.append(document.createTextNode("전체:"), mIn, document.createTextNode("분"), sIn, document.createTextNode("초"), saveB);
+    } else {
+      const saveNm = document.createElement("button");
+      saveNm.type = "button"; saveNm.className = "mini-btn"; saveNm.textContent = "이름 저장";
+      saveNm.onclick = () => { tile.name = nm.value.trim() || tile.name; saveBoard(board); renderTiles(); };
+      r2.appendChild(saveNm);
+    }
+
+    const addSub = document.createElement("button");
+    addSub.type = "button"; addSub.className = "mini-btn"; addSub.textContent = "+ 하위 추가";
+    addSub.onclick = () => {
+      tile.subs.push({ id: "s_" + Date.now().toString(36), name: `하위 ${tile.subs.length + 1}`, durationMs: 5 * 60 * 1000 });
+      saveBoard(board);
+      resetGroup(tile.id);
+    };
+
+    const delG = document.createElement("button");
+    delG.type = "button"; delG.className = "mini-btn danger";
+    delG.textContent = confirmDelTileId === tile.id ? "그룹 삭제?" : "그룹 삭제";
+    delG.onclick = () => {
+      if (confirmDelTileId !== tile.id) { confirmDelTileId = tile.id; renderTiles(); return; }
+      board.tiles = board.tiles.filter(t => t.id !== tile.id);
+      lsDel("rt_" + tile.id);
+      saveBoard(board);
+      reloadRts();
+      renderTiles();
+    };
+    r2.append(addSub, delG);
+
+    ed.append(r1, r2, makeColorRow(tile.color, (ck) => {
+      tile.color = ck; saveBoard(board); renderTiles();
+    }));
+    return ed;
+  }
+
+  function buildSubEditor(tile, sub) {
+    const ed = document.createElement("div");
+    ed.className = "editor";
+    const r = document.createElement("div");
+    r.className = "ed-row";
+    const nm = document.createElement("input");
+    nm.type = "text"; nm.value = sub.name;
+    const mIn = document.createElement("input");
+    mIn.type = "number"; mIn.min = 0; mIn.max = 999;
+    mIn.value = Math.floor(sub.durationMs / 60000);
+    const sIn = document.createElement("input");
+    sIn.type = "number"; sIn.min = 0; sIn.max = 59;
+    sIn.value = Math.floor((sub.durationMs % 60000) / 1000);
+    const sv = document.createElement("button");
+    sv.type = "button"; sv.className = "mini-btn"; sv.textContent = "저장";
+    sv.onclick = () => {
+      sub.name = nm.value.trim() || sub.name;
+      const m = Math.max(0, parseInt(mIn.value || "0", 10));
+      const sc = Math.max(0, Math.min(59, parseInt(sIn.value || "0", 10)));
+      sub.durationMs = Math.max(1000, (m * 60 + sc) * 1000);
+      saveBoard(board);
+      resetGroup(tile.id);
+    };
+    const key = tile.id + ":" + sub.id;
+    const dl = document.createElement("button");
+    dl.type = "button"; dl.className = "mini-btn danger";
+    dl.textContent = confirmDelSubKey === key ? "삭제?" : "삭제";
+    dl.onclick = () => {
+      if (confirmDelSubKey !== key) { confirmDelSubKey = key; renderTiles(); return; }
+      tile.subs = tile.subs.filter(x => x.id !== sub.id);
+      confirmDelSubKey = null;
+      saveBoard(board);
+      resetGroup(tile.id);
+    };
+    r.append(nm, mIn, document.createTextNode("분"), sIn, document.createTextNode("초"), sv, dl);
+    ed.appendChild(r);
+    return ed;
+  }
+
+  // Controls
+  function toggleSingle(id) {
+    const tile = board.tiles.find(t => t.id === id);
+    const rt = rts[id];
+    const now = Date.now();
+    if (rt.running) {
+      rt.remainingMs = rt.endAt - now;
+      rt.running = false;
+      rt.endAt = null;
+    } else {
+      rt.running = true;
+      rt.endAt = now + rt.remainingMs;
+      beep(660, 0.08);
+    }
+    saveTileRt(id, rt);
+    renderTiles();
+  }
+
+  function resetSingle(id) {
+    const tile = board.tiles.find(t => t.id === id);
+    rts[id] = defaultTileRt(tile);
+    saveTileRt(id, rts[id]);
+    renderTiles();
+  }
+
+  function adjustSingle(id, delta) {
+    const rt = rts[id];
+    if (rt.running && rt.endAt !== null) rt.endAt += delta;
+    else rt.remainingMs += delta;
+    saveTileRt(id, rt);
+    renderTiles();
+  }
+
+  function toggleGroupMaster(id) {
+    const tile = board.tiles.find(t => t.id === id);
+    const rt = rts[id];
+    const now = Date.now();
+    if (rt.masterRunning) {
+      rt.masterRemainingMs = rt.masterEndAt - now;
+      rt.masterRunning = false;
+      rt.masterEndAt = null;
+      if (tile.groupMode === "seq" && rt.seqEndAt !== null) {
+        rt.seqRemainingMs = rt.seqEndAt - now;
+        rt.seqEndAt = null;
+      } else if (tile.groupMode === "par") {
+        for (const s of tile.subs) {
+          const st = rt.parSubs[s.id];
+          if (st && st.running && st.endAt !== null) {
+            st.remainingMs = st.endAt - now;
+            st.running = false;
+            st.endAt = null;
+          }
+        }
+      }
+    } else {
+      rt.masterRunning = true;
+      rt.masterEndAt = now + rt.masterRemainingMs;
+      if (tile.groupMode === "seq" && tile.subs.length > 0) {
+        rt.seqEndAt = now + rt.seqRemainingMs;
+      } else if (tile.groupMode === "par") {
+        for (const s of tile.subs) {
+          const st = rt.parSubs[s.id];
+          if (st) {
+            st.running = true;
+            st.endAt = now + st.remainingMs;
+          }
+        }
+      }
+      beep(660, 0.09);
+    }
+    saveTileRt(id, rt);
+    renderTiles();
+  }
+
+  function nextGroupSeq(id) {
+    const tile = board.tiles.find(t => t.id === id);
+    const rt = rts[id];
+    if (rt.seqIndex + 1 >= tile.subs.length) return;
+    const now = Date.now();
+    rt.seqIndex += 1;
+    const dur = tile.subs[rt.seqIndex].durationMs;
+    const rest = tile.subs.slice(rt.seqIndex).reduce((a, s) => a + s.durationMs, 0);
+    rt.seqRemainingMs = dur;
+    rt.masterRemainingMs = rest;
+    rt.seqEndAt = rt.masterRunning ? now + dur : null;
+    rt.masterEndAt = rt.masterRunning ? now + rest : null;
+    beep(988, 0.12);
+    saveTileRt(id, rt);
+    renderTiles();
+  }
+
+  function jumpGroupSeq(id, idx) {
+    const tile = board.tiles.find(t => t.id === id);
+    const rt = rts[id];
+    const now = Date.now();
+    rt.seqIndex = idx;
+    const dur = tile.subs[idx].durationMs;
+    const rest = tile.subs.slice(idx).reduce((a, s) => a + s.durationMs, 0);
+    rt.seqRemainingMs = dur;
+    rt.masterRemainingMs = rest;
+    rt.seqEndAt = rt.masterRunning ? now + dur : null;
+    rt.masterEndAt = rt.masterRunning ? now + rest : null;
+    saveTileRt(id, rt);
+    renderTiles();
+  }
+
+  function toggleGroupParSub(groupId, subId) {
+    const rt = rts[groupId];
+    const st = rt.parSubs[subId];
+    if (!st) return;
+    const now = Date.now();
+    if (st.running) {
+      st.remainingMs = st.endAt - now;
+      st.running = false;
+      st.endAt = null;
+    } else {
+      st.running = true;
+      st.endAt = now + st.remainingMs;
+      beep(740, 0.08);
+    }
+    saveTileRt(groupId, rt);
+    renderTiles();
+  }
+
+  function resetGroup(id) {
+    const tile = board.tiles.find(t => t.id === id);
+    rts[id] = defaultTileRt(tile);
+    saveTileRt(id, rts[id]);
+    renderTiles();
+  }
+
+  addGroupBtn.onclick = () => {
+    const id = "g_" + Date.now().toString(36);
+    const g = {
+      id,
+      kind: "group",
+      name: `새 그룹 ${board.tiles.length + 1}`,
+      color: "amber",
+      groupMode: "seq",
+      durationMs: 10 * 60 * 1000,
+      subs: [
+        { id: "s1_" + Date.now().toString(36), name: "1단계", durationMs: 5 * 60 * 1000 },
+        { id: "s2_" + Date.now().toString(36), name: "2단계", durationMs: 5 * 60 * 1000 }
+      ]
+    };
+    board.tiles.push(g);
+    saveBoard(board);
+    rts[id] = defaultTileRt(g);
+    saveTileRt(id, rts[id]);
+    editMode = true;
+    renderAll();
+  };
+
+  addSingleBtn.onclick = () => {
+    const id = "t_" + Date.now().toString(36);
+    const t = { id, kind: "single", name: `타이머 ${board.tiles.length + 1}`, color: "blue", durationMs: 5 * 60 * 1000 };
+    board.tiles.push(t);
+    saveBoard(board);
+    rts[id] = defaultTileRt(t);
+    saveTileRt(id, rts[id]);
+    editMode = true;
+    renderAll();
+  };
+
+  stopBoardBtn.onclick = () => {
+    const now = Date.now();
+    for (const tile of board.tiles) {
+      const rt = rts[tile.id];
+      if (tile.kind === "single") {
+        if (rt.running && rt.endAt !== null) rt.remainingMs = rt.endAt - now;
+        rt.running = false; rt.endAt = null;
+      } else {
+        if (rt.masterRunning && rt.masterEndAt !== null) rt.masterRemainingMs = rt.masterEndAt - now;
+        rt.masterRunning = false; rt.masterEndAt = null;
+        if (rt.seqEndAt !== null) { rt.seqRemainingMs = rt.seqEndAt - now; rt.seqEndAt = null; }
+        for (const k of Object.keys(rt.parSubs)) {
+          const st = rt.parSubs[k];
+          if (st.running && st.endAt !== null) st.remainingMs = st.endAt - now;
+          st.running = false; st.endAt = null;
+        }
+      }
+      saveTileRt(tile.id, rt);
+    }
+    renderTiles();
+  };
+
+  soundBtn.onclick = () => {
+    soundOn = !soundOn;
+    lsSet("sound_on", soundOn);
+    if (soundOn) beep(880, 0.08);
+    soundBtn.textContent = soundOn ? "🔔 알림음" : "🔕 무음";
+    soundBtn.classList.toggle("on", soundOn);
+  };
+
+  editBtn.onclick = () => {
+    editMode = !editMode;
+    editBtn.classList.toggle("on", editMode);
+    editBtn.textContent = editMode ? "✓ 완료" : "✏️ 편집";
+    confirmDelTileId = null;
+    confirmDelSubKey = null;
+    renderTiles();
+  };
+
+  function tick() {
+    const now = Date.now();
+    let anyLive = false;
+    let needRebuild = false;
+
+    for (const tile of board.tiles) {
+      const rt = rts[tile.id];
+      const el = tileGrid.querySelector(`[data-tile-id="${tile.id}"]`);
+      if (!el) continue;
+
+      if (tile.kind === "single") {
+        if (rt.running) anyLive = true;
+        const rem = (rt.running && rt.endAt !== null) ? (rt.endAt - now) : rt.remainingMs;
+        const dig = el.querySelector(".tile-digits");
+        const fill = el.querySelector(".tile-bar > div");
+        if (dig) dig.textContent = fmt(rem);
+        if (fill && tile.durationMs > 0) fill.style.width = Math.max(0, Math.min(100, (rem / tile.durationMs) * 100)) + "%";
+        el.classList.toggle("over", rem < 0);
+      } else {
+        if (advanceGroupSeq(tile, rt, now)) {
+          saveTileRt(tile.id, rt);
+          needRebuild = true;
+        }
+        if (rt.masterRunning || Object.values(rt.parSubs).some(x => x.running)) anyLive = true;
+        const rem = (rt.masterRunning && rt.masterEndAt !== null) ? (rt.masterEndAt - now) : rt.masterRemainingMs;
+        const total = tile.groupMode === "seq" ? tile.subs.reduce((a, s) => a + s.durationMs, 0) : tile.durationMs;
+        const gDig = el.querySelector(".group-digits");
+        const gFill = el.querySelector(".group-head-tap .tile-bar > div");
+        if (gDig) gDig.textContent = fmt(rem);
+        if (gFill && total > 0) gFill.style.width = Math.max(0, Math.min(100, (rem / total) * 100)) + "%";
+        el.classList.toggle("over", rem < 0);
+
+        const subEls = el.querySelectorAll(".sub-tile");
+        tile.subs.forEach((s, idx) => {
+          const se = subEls[idx];
+          if (!se) return;
+          let sRem = s.durationMs;
+          if (tile.groupMode === "seq") {
+            if (idx < rt.seqIndex) sRem = 0;
+            else if (idx === rt.seqIndex) sRem = (rt.masterRunning && rt.seqEndAt !== null) ? (rt.seqEndAt - now) : rt.seqRemainingMs;
+          } else {
+            const st = rt.parSubs[s.id];
+            if (st) sRem = (st.running && st.endAt !== null) ? (st.endAt - now) : st.remainingMs;
+          }
+          const sd = se.querySelector(".sub-digits");
+          const sf = se.querySelector(".tile-bar > div");
+          if (sd) { sd.textContent = fmt(sRem); sd.classList.toggle("over", sRem < 0); }
+          if (sf && s.durationMs > 0) sf.style.width = Math.max(0, Math.min(100, (sRem / s.durationMs) * 100)) + "%";
+        });
+      }
+    }
+
+    liveDot.classList.toggle("on", anyLive);
+    if (needRebuild) renderTiles();
+  }
+
+  function renderAll() {
+    soundBtn.textContent = soundOn ? "🔔 알림음" : "🔕 무음";
+    soundBtn.classList.toggle("on", soundOn);
+    editBtn.classList.toggle("on", editMode);
+    editBtn.textContent = editMode ? "✓ 완료" : "✏️ 편집";
+    renderBoards();
+    renderTiles();
+  }
+
+  renderAll();
+  setInterval(tick, 200);
+})();
+</script>
+<script>
+// 오프라인 PWA: 서비스 워커 등록
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch((err) => {
+      console.warn('서비스 워커 등록 실패', err);
+    });
+  });
+}
+</script>
+</body>
+</html>
