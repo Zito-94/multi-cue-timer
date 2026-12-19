@@ -1272,6 +1272,9 @@
 
         headTap.append(top, midRow, bar);
         el.appendChild(headTap);
+        if (editMode) {
+          el.appendChild(buildGroupEditor(tile));
+        }
 
         // Sub-timers grid
         const subGrid = document.createElement("div");
@@ -1344,10 +1347,6 @@
           subGrid.appendChild(subEl);
         });
         el.appendChild(subGrid);
-
-        if (editMode) {
-          el.appendChild(buildGroupEditor(tile));
-        }
       }
 
       applyFlash(el, tile.id);
