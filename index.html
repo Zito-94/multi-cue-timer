@@ -1311,7 +1311,7 @@
               sShown = sUp ? 0 : s.durationMs;
             }
           } else {
-            const stSub = rt.parSubs[s.id] || defaultSubRt(s);
+            const stSub = rt.parSubs[s.id] || defaultSubRt(s, tile);
             sRun = stSub.running;
             sShown = sUp ? elapsedOf(stSub, now) : remainingOf(stSub, now);
           }
@@ -1677,6 +1677,23 @@
           dirtyTimeTileIds.add(tile.id);
           saveBoard(board);
           setIconLabel(timeB, "timer", "시간 " + fmt(ms));
+          const card = timeB.closest(".group-tile");
+          if (card) {
+            const gDig = card.querySelector(".group-digits");
+            if (gDig) gDig.textContent = fmt(ms);
+            if (tile.groupMode === "cue") {
+              const subEls = card.querySelectorAll(".sub-tile");
+              tile.subs.forEach((s, i) => {
+                const se = subEls[i];
+                if (!se) return;
+                const tgt = subTargetMs(tile, s);
+                const sd = se.querySelector(".sub-digits");
+                if (sd) sd.textContent = fmt(tgt);
+                const stb = se.querySelector(".sub-time-btn");
+                if (stb) setIconLabel(stb, "timer", "-" + fmt(s.offsetMs || 0) + " → " + fmt(tgt));
+              });
+            }
+          }
         });
         gDialRow = dials.row;
       }
@@ -1753,8 +1770,8 @@
       const off = typeof sub.offsetMs === "number" ? sub.offsetMs : 0;
       const timeB = document.createElement("button");
       timeB.type = "button";
-      timeB.className = "mini-btn" + (isSDialOpen ? " on" : "");
-      setIconLabel(timeB, "timer", "-" + fmt(off) + " 전");
+      timeB.className = "mini-btn sub-time-btn" + (isSDialOpen ? " on" : "");
+      setIconLabel(timeB, "timer", "-" + fmt(off) + " → " + fmt(subTargetMs(tile, sub)));
       timeB.onclick = () => {
         openDialKey = isSDialOpen ? null : sDialKey;
         renderTiles();
@@ -1765,7 +1782,15 @@
           sub.offsetMs = ms;
           dirtyTimeTileIds.add(tile.id);
           saveBoard(board);
-          setIconLabel(timeB, "timer", "-" + fmt(ms) + " 전");
+          const tgt = subTargetMs(tile, sub);
+          setIconLabel(timeB, "timer", "-" + fmt(ms) + " → " + fmt(tgt));
+          const se = timeB.closest(".sub-tile");
+          if (se) {
+            const sm = se.querySelector(".sub-mode");
+            if (sm) sm.textContent = "-" + fmt(ms);
+            const sd = se.querySelector(".sub-digits");
+            if (sd) sd.textContent = fmt(tgt);
+          }
         }, { allowZero: true, minLabel: "분 전", secLabel: "초 전" });
         sDialRow = dials.row;
       }
