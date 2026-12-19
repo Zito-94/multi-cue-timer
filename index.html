@@ -844,8 +844,15 @@
     return "보드 " + n;
   }
 
-  function defaultSubRt(s) {
-    return { remainingMs: s.durationMs, running: false, endAt: null, elapsedMs: 0, startAt: null, alerted: false };
+  function subTargetMs(tile, s) {
+    if (tile && tile.groupMode === "cue") {
+      return Math.max(0, (tile.durationMs || 0) - (s.offsetMs || 0));
+    }
+    return s.durationMs || 0;
+  }
+
+  function defaultSubRt(s, tile) {
+    return { remainingMs: tile ? subTargetMs(tile, s) : s.durationMs, running: false, endAt: null, elapsedMs: 0, startAt: null, alerted: false };
   }
 
   function defaultTileRt(tile) {
@@ -866,7 +873,7 @@
       seqStartAt: null,
       seqAlerted: false,
       masterAlerted: false,
-      parSubs: Object.fromEntries(tile.subs.map(s => [s.id, defaultSubRt(s)]))
+      parSubs: Object.fromEntries(tile.subs.map(s => [s.id, defaultSubRt(s, tile)]))
     };
   }
 
@@ -882,7 +889,7 @@
     if (tile.kind === "group") {
       if (!rt.parSubs) rt.parSubs = {};
       for (const s of tile.subs) {
-        if (!rt.parSubs[s.id]) rt.parSubs[s.id] = defaultSubRt(s);
+        if (!rt.parSubs[s.id]) rt.parSubs[s.id] = defaultSubRt(s, tile);
         fix(rt.parSubs[s.id]);
       }
       if (typeof rt.masterElapsedMs !== "number") rt.masterElapsedMs = 0;
@@ -901,6 +908,8 @@
   // 카운트다운(down) / 스톱워치(up)
   function countModeOf(obj) { return obj && obj.countMode === "up" ? "up" : "down"; }
   function masterModeOf(tile) { return tile && tile.masterCountMode === "up" ? "up" : "down"; }
+  function groupMasterModeOf(tile) { return tile && tile.groupMode === "cue" ? "down" : masterModeOf(tile); }
+  function subCountModeOf(tile, s) { return tile && tile.groupMode === "cue" ? "down" : countModeOf(s); }
   function remainingOf(rt, now) {
     return (rt.running && rt.endAt !== null) ? (rt.endAt - now) : (typeof rt.remainingMs === "number" ? rt.remainingMs : 0);
   }
@@ -1208,7 +1217,7 @@
         }
       } else {
         // GROUP TILE
-        const mUp = masterModeOf(tile) === "up";
+        const mUp = groupMasterModeOf(tile) === "up";
         const shown = mUp ? groupElapsed(rt, now) : groupRemaining(rt, now);
         const total = tile.groupMode === "seq" ? tile.subs.reduce((a, s) => a + s.durationMs, 0) : tile.durationMs;
         const headState = mUp
@@ -1229,7 +1238,7 @@
         nm.textContent = tile.name;
         const modeChip = document.createElement("span");
         modeChip.className = "tile-state";
-        modeChip.textContent = tile.groupMode === "seq" ? "순차" : "동시";
+        modeChip.textContent = tile.groupMode === "seq" ? "순차" : tile.groupMode === "cue" ? "기준 -분" : "동시";
         const cmChip = document.createElement("span");
         cmChip.className = "tile-state tile-mode";
         cmChip.textContent = mUp ? "스톱워치" : "카운트다운";
@@ -1281,7 +1290,7 @@
         subGrid.className = "group-sub-grid";
         tile.subs.forEach((s, idx) => {
           const subEl = document.createElement("div");
-          const sUp = countModeOf(s) === "up";
+          const sUp = subCountModeOf(tile, s) === "up";
           let sShown = 0;
           let sRun = false;
           let isDone = false;
@@ -1319,7 +1328,12 @@
           sNm.className = "sub-name";
           sNm.textContent = s.name;
           wrapL.append(num, sNm);
-          if (sUp) {
+          if (tile.groupMode === "cue") {
+            const sm = document.createElement("span");
+            sm.className = "sub-mode";
+            sm.textContent = "-" + fmt(s.offsetMs || 0);
+            wrapL.appendChild(sm);
+          } else if (sUp) {
             const sm = document.createElement("span");
             sm.className = "sub-mode";
             sm.textContent = "스톱워치";
@@ -1335,8 +1349,9 @@
 
           const sBar = document.createElement("div");
           sBar.className = "tile-bar" + (sUp ? " hidden" : "");
+          const sTotal = subTargetMs(tile, s);
           const sFill = document.createElement("div");
-          sFill.style.width = (!sUp && s.durationMs > 0 ? Math.max(0, Math.min(100, (sShown / s.durationMs) * 100)) : 0) + "%";
+          sFill.style.width = (!sUp && sTotal > 0 ? Math.max(0, Math.min(100, (sShown / sTotal) * 100)) : 0) + "%";
           sBar.appendChild(sFill);
           subEl.appendChild(sBar);
 
@@ -1449,7 +1464,8 @@
   }
 
   // 분(0~180)·초(00~59) 다이얼 두 개를 한 줄로 묶어 준다 (스톱워치 모드에서는 쓰지 않음)
-  function buildTimeDials(durationMs, onChange) {
+  function buildTimeDials(durationMs, onChange, opt) {
+    const minMs = opt && opt.allowZero ? 0 : 1000;
     const totalSec = Math.max(0, Math.round((durationMs || 0) / 1000));
     const maxMin = 180;
     let m0 = Math.floor(totalSec / 60);
@@ -1458,14 +1474,14 @@
     const row = document.createElement("div");
     row.className = "dial-row";
     const notify = () => {
-      if (onChange) onChange(Math.max(1000, (md.getValue() * 60 + sd.getValue()) * 1000));
+      if (onChange) onChange(Math.max(minMs, (md.getValue() * 60 + sd.getValue()) * 1000));
     };
-    const md = createDial({ max: maxMin, value: m0, label: "분", onChange: notify });
-    const sd = createDial({ max: 59, value: s0, pad: true, label: "초", onChange: notify });
+    const md = createDial({ max: maxMin, value: m0, label: (opt && opt.minLabel) || "분", onChange: notify });
+    const sd = createDial({ max: 59, value: s0, pad: true, label: (opt && opt.secLabel) || "초", onChange: notify });
     row.append(md.col, sd.col);
     return {
       row,
-      getMs: () => Math.max(1000, (md.getValue() * 60 + sd.getValue()) * 1000)
+      getMs: () => Math.max(minMs, (md.getValue() * 60 + sd.getValue()) * 1000)
     };
   }
 
@@ -1530,7 +1546,7 @@
   function buildGroupEditor(tile) {
     const ed = document.createElement("div");
     ed.className = "editor";
-    const mUp = masterModeOf(tile) === "up";
+    const mUp = groupMasterModeOf(tile) === "up";
 
     const r1 = document.createElement("div");
     r1.className = "ed-row";
@@ -1544,12 +1560,18 @@
     });
     const modeB = document.createElement("button");
     modeB.type = "button"; modeB.className = "mini-btn";
-    modeB.textContent = tile.groupMode === "seq" ? "순차" : "동시";
-    modeB.title = tile.groupMode === "seq" ? "지금 순차 · 누르면 동시" : "지금 동시 · 누르면 순차";
+    modeB.textContent = tile.groupMode === "seq" ? "순차" : tile.groupMode === "cue" ? "기준 -분" : "동시";
+    modeB.title = tile.groupMode === "seq" ? "지금 순차 · 누르면 동시" : tile.groupMode === "par" ? "지금 동시 · 누르면 기준 -분" : "지금 기준 -분 · 누르면 순차";
     modeB.onclick = () => {
-      tile.groupMode = tile.groupMode === "seq" ? "par" : "seq";
-      if (tile.groupMode === "par" && tile.durationMs < 1000) {
-        tile.durationMs = tile.subs.reduce((a, s) => a + s.durationMs, 0) || 600000;
+      tile.groupMode = tile.groupMode === "seq" ? "par" : tile.groupMode === "par" ? "cue" : "seq";
+      if ((tile.groupMode === "par" || tile.groupMode === "cue") && tile.durationMs < 1000) {
+        tile.durationMs = tile.subs.reduce((a, s) => a + s.durationMs, 0) || 1800000;
+      }
+      if (tile.groupMode === "cue") {
+        tile.masterCountMode = "down";
+        tile.subs.forEach((s) => {
+          if (typeof s.offsetMs !== "number") s.offsetMs = 0;
+        });
       }
       saveBoard(board);
       resetGroup(tile.id);
@@ -1563,12 +1585,13 @@
       saveBoard(board);
       resetGroup(tile.id);
     };
-    r1.append(nm, mM, modeB);
+    if (tile.groupMode === "cue") r1.append(nm, modeB);
+    else r1.append(nm, mM, modeB);
     ed.appendChild(r1);
 
     const r2 = document.createElement("div");
     r2.className = "ed-row";
-    if (tile.groupMode === "par" && !mUp) {
+    if ((tile.groupMode === "par" || tile.groupMode === "cue") && !mUp) {
       const dials = buildTimeDials(tile.durationMs, (ms) => {
         tile.durationMs = ms;
         dirtyTimeTileIds.add(tile.id);
@@ -1580,7 +1603,7 @@
     const addSub = document.createElement("button");
     addSub.type = "button"; addSub.className = "mini-btn"; setIconLabel(addSub, "plus", "항목 추가");
     addSub.onclick = () => {
-      tile.subs.push({ id: "s_" + Date.now().toString(36), name: `항목 ${tile.subs.length + 1}`, countMode: "down", durationMs: 5 * 60 * 1000 });
+      tile.subs.push({ id: "s_" + Date.now().toString(36), name: `항목 ${tile.subs.length + 1}`, countMode: "down", durationMs: 5 * 60 * 1000, offsetMs: 0 });
       saveBoard(board);
       resetGroup(tile.id);
     };
@@ -1607,7 +1630,8 @@
   function buildSubEditor(tile, sub) {
     const ed = document.createElement("div");
     ed.className = "editor";
-    const up = countModeOf(sub) === "up";
+    const isCue = tile.groupMode === "cue";
+    const up = isCue ? false : countModeOf(sub) === "up";
 
     const r1 = document.createElement("div");
     r1.className = "ed-row";
@@ -1628,10 +1652,19 @@
       saveBoard(board);
       resetGroup(tile.id);
     };
-    r1.append(nm, modeB);
+    if (isCue) r1.append(nm);
+    else r1.append(nm, modeB);
     ed.appendChild(r1);
 
-    if (!up) {
+    if (isCue) {
+      const off = typeof sub.offsetMs === "number" ? sub.offsetMs : 0;
+      const dials = buildTimeDials(off, (ms) => {
+        sub.offsetMs = ms;
+        dirtyTimeTileIds.add(tile.id);
+        saveBoard(board);
+      }, { allowZero: true, minLabel: "분 전", secLabel: "초 전" });
+      ed.appendChild(dials.row);
+    } else if (!up) {
       const dials = buildTimeDials(sub.durationMs, (ms) => {
         sub.durationMs = ms;
         dirtyTimeTileIds.add(tile.id);
@@ -1703,7 +1736,7 @@
         if (rt.seqEndAt !== null) { rt.seqRemainingMs = rt.seqEndAt - now; rt.seqEndAt = null; }
         if (typeof rt.seqStartAt === "number") rt.seqElapsedMs = now - rt.seqStartAt;
         rt.seqStartAt = null;
-      } else if (tile.groupMode === "par") {
+      } else if (tile.groupMode === "par" || tile.groupMode === "cue") {
         for (const s of tile.subs) {
           const st = rt.parSubs[s.id];
           if (st && st.running) rtStop(st, now);
@@ -1725,7 +1758,7 @@
           rt.seqStartAt = null;
         }
         rt.seqAlerted = false;
-      } else if (tile.groupMode === "par") {
+      } else if (tile.groupMode === "par" || tile.groupMode === "cue") {
         for (const s of tile.subs) {
           const st = rt.parSubs[s.id];
           if (st) {
@@ -1991,7 +2024,7 @@
         if (stEl) stEl.textContent = stateText(rt.running, up, shown);
         el.classList.toggle("over", !up && shown < 0);
       } else {
-        const mUp = masterModeOf(tile) === "up";
+        const mUp = groupMasterModeOf(tile) === "up";
         let rtDirty = false;
         if (advanceGroupSeq(tile, rt, now)) {
           rtDirty = true;
@@ -2017,7 +2050,7 @@
         tile.subs.forEach((s, idx) => {
           const se = subEls[idx];
           if (!se) return;
-          const sUp = countModeOf(s) === "up";
+          const sUp = subCountModeOf(tile, s) === "up";
           let sShown = 0;
           if (tile.groupMode === "seq") {
             if (idx < rt.seqIndex) sShown = 0;
@@ -2042,11 +2075,12 @@
           }
           const sd = se.querySelector(".sub-digits");
           const sf = se.querySelector(".tile-bar > div");
+          const sTotal = subTargetMs(tile, s);
           if (sd) { sd.textContent = fmt(sShown); sd.classList.toggle("over", !sUp && sShown < 0); }
-          if (sf && !sUp && s.durationMs > 0) sf.style.width = Math.max(0, Math.min(100, (sShown / s.durationMs) * 100)) + "%";
+          if (sf && !sUp && sTotal > 0) sf.style.width = Math.max(0, Math.min(100, (sShown / sTotal) * 100)) + "%";
         });
 
-        if (!mUp && tile.groupMode === "par" && rt.masterRunning && rt.masterEndAt !== null && now >= rt.masterEndAt && !rt.masterAlerted) {
+        if (!mUp && (tile.groupMode === "par" || tile.groupMode === "cue") && rt.masterRunning && rt.masterEndAt !== null && now >= rt.masterEndAt && !rt.masterAlerted) {
           rt.masterAlerted = true;
           rtDirty = true;
           if (!subEnded) {
@@ -2101,7 +2135,12 @@
           groupMode: t.groupMode,
           masterCountMode: masterModeOf(t),
           durationMs: t.durationMs,
-          subs: t.subs.map(s => ({ name: s.name, countMode: countModeOf(s), durationMs: s.durationMs }))
+          subs: t.subs.map(s => ({
+            name: s.name,
+            countMode: countModeOf(s),
+            durationMs: s.durationMs,
+            offsetMs: typeof s.offsetMs === "number" ? s.offsetMs : 0
+          }))
         }
       : { kind: t.kind, name: t.name, color: t.color, countMode: countModeOf(t), durationMs: t.durationMs });
     return { v: 1, name: board.name, tiles };
@@ -2137,10 +2176,10 @@
     } catch { return false; }
   }
 
-  function clampDur(v, fb) {
+  function clampDur(v, fb, allowZero) {
     const n = Number(v);
     if (!isFinite(n)) return fb;
-    return Math.max(1000, Math.min(n, 24 * 3600 * 1000));
+    return Math.max(allowZero ? 0 : 1000, Math.min(n, 24 * 3600 * 1000));
   }
 
   // 공유 링크에서 온 값은 밖에서 들어온 데이터이므로 모양을 검사하고 필요한 것만 남긴다
@@ -2164,14 +2203,15 @@
           id: "x" + i,
           name: (typeof s.name === "string" ? s.name.trim().slice(0, 60) : "") || `항목 ${i + 1}`,
           countMode: mode(s.countMode),
-          durationMs: clampDur(s.durationMs, 5 * 60 * 1000)
+          durationMs: clampDur(s.durationMs, 5 * 60 * 1000),
+          offsetMs: clampDur(s.offsetMs, 0, true)
         }));
       out.push({
         id: "x",
         kind: "group",
         name,
         color,
-        groupMode: t.groupMode === "par" ? "par" : "seq",
+        groupMode: t.groupMode === "par" ? "par" : t.groupMode === "cue" ? "cue" : "seq",
         masterCountMode: mode(t.masterCountMode),
         durationMs,
         subs
