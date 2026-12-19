@@ -1661,42 +1661,65 @@
     const gDialKey = "g:" + tile.id;
     const isGDialOpen = openDialKey === gDialKey;
     let gDialRow = null;
-    if ((tile.groupMode === "par" || tile.groupMode === "cue") && !mUp) {
-      const timeB = document.createElement("button");
-      timeB.type = "button";
-      timeB.className = "mini-btn" + (isGDialOpen ? " on" : "");
-      setIconLabel(timeB, "timer", "시간 " + fmt(tile.durationMs));
-      timeB.onclick = () => {
-        openDialKey = isGDialOpen ? null : gDialKey;
-        renderTiles();
-      };
-      r2.appendChild(timeB);
-      if (isGDialOpen) {
-        const dials = buildTimeDials(tile.durationMs, (ms) => {
-          tile.durationMs = ms;
-          dirtyTimeTileIds.add(tile.id);
-          saveBoard(board);
-          setIconLabel(timeB, "timer", "시간 " + fmt(ms));
-          const card = timeB.closest(".group-tile");
-          if (card) {
-            const gDig = card.querySelector(".group-digits");
-            if (gDig) gDig.textContent = fmt(ms);
-            if (tile.groupMode === "cue") {
-              const subEls = card.querySelectorAll(".sub-tile");
-              tile.subs.forEach((s, i) => {
-                const se = subEls[i];
-                if (!se) return;
-                const tgt = subTargetMs(tile, s);
-                const sd = se.querySelector(".sub-digits");
-                if (sd) sd.textContent = fmt(tgt);
-                const stb = se.querySelector(".sub-time-btn");
-                if (stb) setIconLabel(stb, "timer", "-" + fmt(s.offsetMs || 0) + " → " + fmt(tgt));
-              });
-            }
-          }
-        });
-        gDialRow = dials.row;
+    const isSeq = tile.groupMode === "seq";
+    const sumMs = tile.subs.reduce((a, s) => a + s.durationMs, 0);
+    const shownGroupMs = isSeq ? sumMs : tile.durationMs;
+    const timeB = document.createElement("button");
+    timeB.type = "button";
+    timeB.className = "mini-btn" + (isGDialOpen ? " on" : "");
+    setIconLabel(
+      timeB,
+      "timer",
+      isSeq ? `그룹 시간 (합계 ${fmt(shownGroupMs)})` : mUp ? "그룹 시간 설정" : `그룹 시간 ${fmt(shownGroupMs)}`
+    );
+    timeB.onclick = () => {
+      if (isSeq) {
+        tile.groupMode = "par";
+        if (tile.durationMs < 1000) tile.durationMs = sumMs || 600000;
+        tile.masterCountMode = "down";
+        openDialKey = gDialKey;
+        saveBoard(board);
+        resetGroup(tile.id);
+        showToast("직접 시간을 정할 수 있게 동시 모드로 바꿨어요", 2000);
+        return;
       }
+      if (mUp) {
+        tile.masterCountMode = "down";
+        openDialKey = gDialKey;
+        saveBoard(board);
+        resetGroup(tile.id);
+        showToast("카운트다운으로 바꾸고 시간 설정을 열었어요", 2000);
+        return;
+      }
+      openDialKey = isGDialOpen ? null : gDialKey;
+      renderTiles();
+    };
+    r2.appendChild(timeB);
+    if (!isSeq && !mUp && isGDialOpen) {
+      const dials = buildTimeDials(tile.durationMs, (ms) => {
+        tile.durationMs = ms;
+        dirtyTimeTileIds.add(tile.id);
+        saveBoard(board);
+        setIconLabel(timeB, "timer", "그룹 시간 " + fmt(ms));
+        const card = timeB.closest(".group-tile");
+        if (card) {
+          const gDig = card.querySelector(".group-digits");
+          if (gDig) gDig.textContent = fmt(ms);
+          if (tile.groupMode === "cue") {
+            const subEls = card.querySelectorAll(".sub-tile");
+            tile.subs.forEach((s, i) => {
+              const se = subEls[i];
+              if (!se) return;
+              const tgt = subTargetMs(tile, s);
+              const sd = se.querySelector(".sub-digits");
+              if (sd) sd.textContent = fmt(tgt);
+              const stb = se.querySelector(".sub-time-btn");
+              if (stb) setIconLabel(stb, "timer", "-" + fmt(s.offsetMs || 0) + " → " + fmt(tgt));
+            });
+          }
+        }
+      });
+      gDialRow = dials.row;
     }
 
     const addSub = document.createElement("button");
