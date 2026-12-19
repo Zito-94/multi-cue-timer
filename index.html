@@ -629,7 +629,6 @@
 
   <div id="boardEditBar" class="board-edit hidden">
     <input id="boardNameInput" type="text" placeholder="보드 이름" aria-label="보드 이름" />
-    <button id="boardNameSaveBtn" class="mini-btn" type="button">이름 저장</button>
     <button id="boardDeleteBtn" class="mini-btn danger" type="button" data-icon="trash">보드 삭제</button>
   </div>
 
@@ -751,6 +750,7 @@
   let confirmDelTileId = null;
   let confirmDelSubKey = null;
   let confirmDelBoard = false;
+  const dirtyTimeTileIds = new Set();
 
   if (!Array.isArray(boardIds) || boardIds.length === 0) {
     boardIds = DEFAULT_BOARDS.map(b => b.id);
@@ -1045,7 +1045,6 @@
   const alertBtn = document.getElementById("alertBtn");
   const boardEditBar = document.getElementById("boardEditBar");
   const boardNameInput = document.getElementById("boardNameInput");
-  const boardNameSaveBtn = document.getElementById("boardNameSaveBtn");
   const boardDeleteBtn = document.getElementById("boardDeleteBtn");
   const editBtn = document.getElementById("editBtn");
   const boardStrip = document.getElementById("boardStrip");
@@ -1070,6 +1069,7 @@
       btn.className = "board-tab" + (id === activeBoardId ? " active" : "");
       btn.textContent = b.name;
       btn.onclick = () => {
+        if (editMode) commitEdits();
         activeBoardId = id;
         lsSet("active_board", id);
         board = loadBoard(id);
@@ -1086,6 +1086,7 @@
     addB.className = "board-tab";
     setIconLabel(addB, "plus", "새 보드");
     addB.onclick = () => {
+      if (editMode) commitEdits();
       const id = "b_" + Date.now().toString(36);
       const nb = { id, name: nextBoardName(), tiles: [] };
       boardIds.push(id);
@@ -1362,6 +1363,7 @@
     const min = opts.min || 0;
     const max = opts.max;
     const pad = !!opts.pad;
+    const onChange = typeof opts.onChange === "function" ? opts.onChange : null;
     const start = Math.min(max, Math.max(min, opts.value || 0));
 
     const col = document.createElement("div");
@@ -1411,18 +1413,23 @@
       const top = (val - min) * DIAL_ITEM_H;
       try { scroller.scrollTo({ top, behavior: smooth ? "smooth" : "auto" }); }
       catch { scroller.scrollTop = top; }
+      const changed = val !== current;
       current = val;
       desired = val;
       paint(val - min);
       if (smooth) smoothUntil = Date.now() + 420;
+      if (changed && onChange) onChange(current);
     }
 
     scroller.addEventListener("scroll", () => {
       const idx = indexAtScroll();
-      current = min + idx;
+      const next = min + idx;
+      const changed = next !== current;
+      current = next;
       // 부드럽게 이동하는 중에는 키 입력이 목표값을 유지하도록 desired를 건드리지 않는다
       if (Date.now() > smoothUntil) desired = current;
       paint(idx);
+      if (changed && onChange) onChange(current);
     }, { passive: true });
 
     scroller.addEventListener("keydown", (e) => {
@@ -1443,7 +1450,7 @@
   }
 
   // 분(0~180)·초(00~59) 다이얼 두 개를 한 줄로 묶어 준다 (스톱워치 모드에서는 쓰지 않음)
-  function buildTimeDials(durationMs) {
+  function buildTimeDials(durationMs, onChange) {
     const totalSec = Math.max(0, Math.round((durationMs || 0) / 1000));
     const maxMin = 180;
     let m0 = Math.floor(totalSec / 60);
@@ -1451,8 +1458,11 @@
     if (m0 > maxMin) { m0 = maxMin; s0 = 0; }
     const row = document.createElement("div");
     row.className = "dial-row";
-    const md = createDial({ max: maxMin, value: m0, label: "분" });
-    const sd = createDial({ max: 59, value: s0, pad: true, label: "초" });
+    const notify = () => {
+      if (onChange) onChange(Math.max(1000, (md.getValue() * 60 + sd.getValue()) * 1000));
+    };
+    const md = createDial({ max: maxMin, value: m0, label: "분", onChange: notify });
+    const sd = createDial({ max: 59, value: s0, pad: true, label: "초", onChange: notify });
     row.append(md.col, sd.col);
     return {
       row,
@@ -1470,6 +1480,12 @@
     const nm = document.createElement("input");
     nm.type = "text";
     nm.value = tile.name;
+    nm.addEventListener("input", () => {
+      const v = nm.value.trim();
+      if (!v) return;
+      tile.name = v;
+      saveBoard(board);
+    });
     const modeB = document.createElement("button");
     modeB.type = "button";
     modeB.className = "mini-btn";
@@ -1486,22 +1502,12 @@
     const r2 = document.createElement("div");
     r2.className = "ed-row";
     if (!up) {
-      const dials = buildTimeDials(tile.durationMs);
-      ed.appendChild(dials.row);
-      const saveB = document.createElement("button");
-      saveB.type = "button"; saveB.className = "mini-btn"; saveB.textContent = "저장";
-      saveB.onclick = () => {
-        tile.name = nm.value.trim() || tile.name;
-        tile.durationMs = dials.getMs();
+      const dials = buildTimeDials(tile.durationMs, (ms) => {
+        tile.durationMs = ms;
+        dirtyTimeTileIds.add(tile.id);
         saveBoard(board);
-        resetSingle(tile.id);
-      };
-      r2.appendChild(saveB);
-    } else {
-      const saveNm = document.createElement("button");
-      saveNm.type = "button"; saveNm.className = "mini-btn"; saveNm.textContent = "이름 저장";
-      saveNm.onclick = () => { tile.name = nm.value.trim() || tile.name; saveBoard(board); renderTiles(); };
-      r2.appendChild(saveNm);
+      });
+      ed.appendChild(dials.row);
     }
     const delB = document.createElement("button");
     delB.type = "button"; delB.className = "mini-btn danger";
@@ -1531,6 +1537,12 @@
     r1.className = "ed-row";
     const nm = document.createElement("input");
     nm.type = "text"; nm.value = tile.name;
+    nm.addEventListener("input", () => {
+      const v = nm.value.trim();
+      if (!v) return;
+      tile.name = v;
+      saveBoard(board);
+    });
     const modeB = document.createElement("button");
     modeB.type = "button"; modeB.className = "mini-btn";
     modeB.textContent = tile.groupMode === "seq" ? "순차" : "동시";
@@ -1558,22 +1570,12 @@
     const r2 = document.createElement("div");
     r2.className = "ed-row";
     if (tile.groupMode === "par" && !mUp) {
-      const dials = buildTimeDials(tile.durationMs);
-      ed.appendChild(dials.row);
-      const saveB = document.createElement("button");
-      saveB.type = "button"; saveB.className = "mini-btn"; saveB.textContent = "전체 저장";
-      saveB.onclick = () => {
-        tile.name = nm.value.trim() || tile.name;
-        tile.durationMs = dials.getMs();
+      const dials = buildTimeDials(tile.durationMs, (ms) => {
+        tile.durationMs = ms;
+        dirtyTimeTileIds.add(tile.id);
         saveBoard(board);
-        resetGroup(tile.id);
-      };
-      r2.appendChild(saveB);
-    } else {
-      const saveNm = document.createElement("button");
-      saveNm.type = "button"; saveNm.className = "mini-btn"; saveNm.textContent = "이름 저장";
-      saveNm.onclick = () => { tile.name = nm.value.trim() || tile.name; saveBoard(board); renderTiles(); };
-      r2.appendChild(saveNm);
+      });
+      ed.appendChild(dials.row);
     }
 
     const addSub = document.createElement("button");
@@ -1612,6 +1614,12 @@
     r1.className = "ed-row";
     const nm = document.createElement("input");
     nm.type = "text"; nm.value = sub.name;
+    nm.addEventListener("input", () => {
+      const v = nm.value.trim();
+      if (!v) return;
+      sub.name = v;
+      saveBoard(board);
+    });
     const modeB = document.createElement("button");
     modeB.type = "button"; modeB.className = "mini-btn";
     modeB.textContent = up ? "스톱워치" : "카운트다운";
@@ -1624,23 +1632,17 @@
     r1.append(nm, modeB);
     ed.appendChild(r1);
 
-    let dials = null;
     if (!up) {
-      dials = buildTimeDials(sub.durationMs);
+      const dials = buildTimeDials(sub.durationMs, (ms) => {
+        sub.durationMs = ms;
+        dirtyTimeTileIds.add(tile.id);
+        saveBoard(board);
+      });
       ed.appendChild(dials.row);
     }
 
     const r2 = document.createElement("div");
     r2.className = "ed-row";
-    const sv = document.createElement("button");
-    sv.type = "button"; sv.className = "mini-btn"; sv.textContent = "저장";
-    sv.onclick = () => {
-      sub.name = nm.value.trim() || sub.name;
-      if (dials) sub.durationMs = dials.getMs();
-      saveBoard(board);
-      resetGroup(tile.id);
-    };
-    r2.appendChild(sv);
 
     const key = tile.id + ":" + sub.id;
     const dl = document.createElement("button");
@@ -1881,16 +1883,15 @@
     notifyAlert("start", 880, 0.08);
   };
 
-  boardNameSaveBtn.onclick = () => {
+  boardNameInput.addEventListener("input", () => {
     const nm = boardNameInput.value.trim();
-    if (!nm) { boardNameInput.value = board.name; return; }
+    if (!nm) return;
     board.name = nm;
     saveBoard(board);
-    syncChrome();
     renderBoards();
-  };
+  });
   boardNameInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") { e.preventDefault(); boardNameSaveBtn.click(); }
+    if (e.key === "Enter") { e.preventDefault(); boardNameInput.blur(); }
   });
 
   function resetDelBoardConfirm() {
@@ -1939,7 +1940,23 @@
     showToast("'" + delName + "' 보드를 삭제했어요", 1800);
   };
 
+  function commitEdits() {
+    const bn = boardNameInput.value.trim();
+    if (bn) board.name = bn;
+    else boardNameInput.value = board.name;
+    saveBoard(board);
+    for (const tid of dirtyTimeTileIds) {
+      const t = board.tiles.find(x => x.id === tid);
+      if (t) {
+        rts[tid] = defaultTileRt(t);
+        saveTileRt(tid, rts[tid]);
+      }
+    }
+    dirtyTimeTileIds.clear();
+  }
+
   editBtn.onclick = () => {
+    if (editMode) commitEdits();
     editMode = !editMode;
     confirmDelTileId = null;
     confirmDelSubKey = null;
