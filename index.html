@@ -301,6 +301,8 @@
     font-family: var(--sans);
   }
   .mini-btn.danger { color: var(--c-rose); }
+  .mini-btn.on { border-color: var(--c-amber); color: var(--c-amber); }
+  .mini-btn:disabled { opacity: 0.35; cursor: default; pointer-events: none; }
 
   /* Group Tile (Parent + Children) */
   .group-tile {
@@ -696,7 +698,9 @@
     reset: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
     next: '<path d="M6.5 5.5l9 6.5-9 6.5z"/><path d="M18.5 5.5v13"/>',
     trash: '<path d="M4 6.5h16"/><path d="M9.5 6.5V4.8a1.3 1.3 0 0 1 1.3-1.3h2.4a1.3 1.3 0 0 1 1.3 1.3v1.7"/><path d="M6.5 6.5l.9 12.4a1.2 1.2 0 0 0 1.2 1.1h6.8a1.2 1.2 0 0 0 1.2-1.1l.9-12.4"/><path d="M10.5 10.5v6"/><path d="M13.5 10.5v6"/>',
-    timer: '<circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4.3l2.8 1.6"/><path d="M9.5 2.5h5"/>'
+    timer: '<circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4.3l2.8 1.6"/><path d="M9.5 2.5h5"/>',
+    up: '<path d="M12 19V5"/><path d="M6 11l6-6 6 6"/>',
+    down: '<path d="M12 5v14"/><path d="M6 13l6 6 6-6"/>'
   };
 
   function iconEl(name, size) {
@@ -750,6 +754,7 @@
   let confirmDelTileId = null;
   let confirmDelSubKey = null;
   let confirmDelBoard = false;
+  let openDialKey = null;
   const dirtyTimeTileIds = new Set();
 
   if (!Array.isArray(boardIds) || boardIds.length === 0) {
@@ -1485,6 +1490,49 @@
     };
   }
 
+  function moveTile(tileId, dir) {
+    const idx = board.tiles.findIndex(t => t.id === tileId);
+    const to = idx + dir;
+    if (idx < 0 || to < 0 || to >= board.tiles.length) return;
+    [board.tiles[idx], board.tiles[to]] = [board.tiles[to], board.tiles[idx]];
+    saveBoard(board);
+    renderTiles();
+  }
+
+  function moveSub(tile, subId, dir) {
+    const idx = tile.subs.findIndex(s => s.id === subId);
+    const to = idx + dir;
+    if (idx < 0 || to < 0 || to >= tile.subs.length) return;
+    [tile.subs[idx], tile.subs[to]] = [tile.subs[to], tile.subs[idx]];
+    const rt = rts[tile.id];
+    if (rt && tile.groupMode === "seq") {
+      if (rt.seqIndex === idx) rt.seqIndex = to;
+      else if (rt.seqIndex === to) rt.seqIndex = idx;
+      saveTileRt(tile.id, rt);
+    }
+    saveBoard(board);
+    renderTiles();
+  }
+
+  function makeOrderBtns(idx, len, onMove) {
+    const upB = document.createElement("button");
+    upB.type = "button"; upB.className = "mini-btn";
+    upB.appendChild(iconEl("up", 13));
+    upB.title = "위로 이동";
+    upB.setAttribute("aria-label", "위로 이동");
+    upB.disabled = idx <= 0;
+    upB.onclick = () => onMove(-1);
+
+    const dnB = document.createElement("button");
+    dnB.type = "button"; dnB.className = "mini-btn";
+    dnB.appendChild(iconEl("down", 13));
+    dnB.title = "아래로 이동";
+    dnB.setAttribute("aria-label", "아래로 이동");
+    dnB.disabled = idx >= len - 1;
+    dnB.onclick = () => onMove(1);
+    return [upB, dnB];
+  }
+
   function buildSingleEditor(tile) {
     const ed = document.createElement("div");
     ed.className = "editor";
@@ -1516,14 +1564,31 @@
 
     const r2 = document.createElement("div");
     r2.className = "ed-row";
+    const dialKey = "t:" + tile.id;
+    const isDialOpen = openDialKey === dialKey;
+    let dialRow = null;
     if (!up) {
-      const dials = buildTimeDials(tile.durationMs, (ms) => {
-        tile.durationMs = ms;
-        dirtyTimeTileIds.add(tile.id);
-        saveBoard(board);
-      });
-      ed.appendChild(dials.row);
+      const timeB = document.createElement("button");
+      timeB.type = "button";
+      timeB.className = "mini-btn" + (isDialOpen ? " on" : "");
+      setIconLabel(timeB, "timer", "시간 " + fmt(tile.durationMs));
+      timeB.onclick = () => {
+        openDialKey = isDialOpen ? null : dialKey;
+        renderTiles();
+      };
+      r2.appendChild(timeB);
+      if (isDialOpen) {
+        const dials = buildTimeDials(tile.durationMs, (ms) => {
+          tile.durationMs = ms;
+          dirtyTimeTileIds.add(tile.id);
+          saveBoard(board);
+          setIconLabel(timeB, "timer", "시간 " + fmt(ms));
+        });
+        dialRow = dials.row;
+      }
     }
+    const tIdx = board.tiles.indexOf(tile);
+    makeOrderBtns(tIdx, board.tiles.length, (d) => moveTile(tile.id, d)).forEach(b => r2.appendChild(b));
     const delB = document.createElement("button");
     delB.type = "button"; delB.className = "mini-btn danger";
     delB.textContent = confirmDelTileId === tile.id ? "삭제?" : "삭제";
@@ -1537,7 +1602,9 @@
     };
     r2.appendChild(delB);
 
-    ed.append(r2, makeColorRow(tile.color, (ck) => {
+    ed.appendChild(r2);
+    if (dialRow) ed.appendChild(dialRow);
+    ed.appendChild(makeColorRow(tile.color, (ck) => {
       tile.color = ck; saveBoard(board); renderTiles();
     }));
     return ed;
@@ -1591,13 +1658,28 @@
 
     const r2 = document.createElement("div");
     r2.className = "ed-row";
+    const gDialKey = "g:" + tile.id;
+    const isGDialOpen = openDialKey === gDialKey;
+    let gDialRow = null;
     if ((tile.groupMode === "par" || tile.groupMode === "cue") && !mUp) {
-      const dials = buildTimeDials(tile.durationMs, (ms) => {
-        tile.durationMs = ms;
-        dirtyTimeTileIds.add(tile.id);
-        saveBoard(board);
-      });
-      ed.appendChild(dials.row);
+      const timeB = document.createElement("button");
+      timeB.type = "button";
+      timeB.className = "mini-btn" + (isGDialOpen ? " on" : "");
+      setIconLabel(timeB, "timer", "시간 " + fmt(tile.durationMs));
+      timeB.onclick = () => {
+        openDialKey = isGDialOpen ? null : gDialKey;
+        renderTiles();
+      };
+      r2.appendChild(timeB);
+      if (isGDialOpen) {
+        const dials = buildTimeDials(tile.durationMs, (ms) => {
+          tile.durationMs = ms;
+          dirtyTimeTileIds.add(tile.id);
+          saveBoard(board);
+          setIconLabel(timeB, "timer", "시간 " + fmt(ms));
+        });
+        gDialRow = dials.row;
+      }
     }
 
     const addSub = document.createElement("button");
@@ -1607,6 +1689,9 @@
       saveBoard(board);
       resetGroup(tile.id);
     };
+
+    const gIdx = board.tiles.indexOf(tile);
+    const gOrder = makeOrderBtns(gIdx, board.tiles.length, (d) => moveTile(tile.id, d));
 
     const delG = document.createElement("button");
     delG.type = "button"; delG.className = "mini-btn danger";
@@ -1619,9 +1704,11 @@
       reloadRts();
       renderTiles();
     };
-    r2.append(addSub, delG);
+    r2.append(addSub, ...gOrder, delG);
 
-    ed.append(r2, makeColorRow(tile.color, (ck) => {
+    ed.appendChild(r2);
+    if (gDialRow) ed.appendChild(gDialRow);
+    ed.appendChild(makeColorRow(tile.color, (ck) => {
       tile.color = ck; saveBoard(board); renderTiles();
     }));
     return ed;
@@ -1656,25 +1743,55 @@
     else r1.append(nm, modeB);
     ed.appendChild(r1);
 
-    if (isCue) {
-      const off = typeof sub.offsetMs === "number" ? sub.offsetMs : 0;
-      const dials = buildTimeDials(off, (ms) => {
-        sub.offsetMs = ms;
-        dirtyTimeTileIds.add(tile.id);
-        saveBoard(board);
-      }, { allowZero: true, minLabel: "분 전", secLabel: "초 전" });
-      ed.appendChild(dials.row);
-    } else if (!up) {
-      const dials = buildTimeDials(sub.durationMs, (ms) => {
-        sub.durationMs = ms;
-        dirtyTimeTileIds.add(tile.id);
-        saveBoard(board);
-      });
-      ed.appendChild(dials.row);
-    }
-
     const r2 = document.createElement("div");
     r2.className = "ed-row";
+    const sDialKey = "s:" + tile.id + ":" + sub.id;
+    const isSDialOpen = openDialKey === sDialKey;
+    let sDialRow = null;
+
+    if (isCue) {
+      const off = typeof sub.offsetMs === "number" ? sub.offsetMs : 0;
+      const timeB = document.createElement("button");
+      timeB.type = "button";
+      timeB.className = "mini-btn" + (isSDialOpen ? " on" : "");
+      setIconLabel(timeB, "timer", "-" + fmt(off) + " 전");
+      timeB.onclick = () => {
+        openDialKey = isSDialOpen ? null : sDialKey;
+        renderTiles();
+      };
+      r2.appendChild(timeB);
+      if (isSDialOpen) {
+        const dials = buildTimeDials(off, (ms) => {
+          sub.offsetMs = ms;
+          dirtyTimeTileIds.add(tile.id);
+          saveBoard(board);
+          setIconLabel(timeB, "timer", "-" + fmt(ms) + " 전");
+        }, { allowZero: true, minLabel: "분 전", secLabel: "초 전" });
+        sDialRow = dials.row;
+      }
+    } else if (!up) {
+      const timeB = document.createElement("button");
+      timeB.type = "button";
+      timeB.className = "mini-btn" + (isSDialOpen ? " on" : "");
+      setIconLabel(timeB, "timer", "시간 " + fmt(sub.durationMs));
+      timeB.onclick = () => {
+        openDialKey = isSDialOpen ? null : sDialKey;
+        renderTiles();
+      };
+      r2.appendChild(timeB);
+      if (isSDialOpen) {
+        const dials = buildTimeDials(sub.durationMs, (ms) => {
+          sub.durationMs = ms;
+          dirtyTimeTileIds.add(tile.id);
+          saveBoard(board);
+          setIconLabel(timeB, "timer", "시간 " + fmt(ms));
+        });
+        sDialRow = dials.row;
+      }
+    }
+
+    const sIdx = tile.subs.indexOf(sub);
+    makeOrderBtns(sIdx, tile.subs.length, (d) => moveSub(tile, sub.id, d)).forEach(b => r2.appendChild(b));
 
     const key = tile.id + ":" + sub.id;
     const dl = document.createElement("button");
@@ -1689,6 +1806,7 @@
     };
     r2.appendChild(dl);
     ed.appendChild(r2);
+    if (sDialRow) ed.appendChild(sDialRow);
     return ed;
   }
 
@@ -1990,6 +2108,7 @@
   editBtn.onclick = () => {
     if (editMode) commitEdits();
     editMode = !editMode;
+    openDialKey = null;
     confirmDelTileId = null;
     confirmDelSubKey = null;
     resetDelBoardConfirm();
